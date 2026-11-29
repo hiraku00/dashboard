@@ -16,6 +16,14 @@ export const MAX_OUTFIT_CHARS = 100;
 /** 所要時間の上限(分)。これを超える値はヘッダーの書き間違いなので、送り手が null にして送る */
 export const MAX_MINUTES = 600;
 
+/** 習慣のキー(ヘッダーの累計の欄に対応)。morning_page は「そのページを書いた」自体 */
+export const HABIT_KEYS = ["github_push", "news", "english", "reading", "electric", "workout", "morning_page"] as const;
+export type HabitKey = (typeof HABIT_KEYS)[number];
+export type HabitInput = { key: HabitKey; total: number; streak: number | null };
+export type DrinkingInput = { status: "yes" | "no"; note: string };
+export const MAX_HABIT_VALUE = 1_000_000;
+export const MAX_DRINKING_NOTE_CHARS = 400;
+
 export type MorningPageInput = {
   date: string;
   startedAt: string | null;
@@ -30,6 +38,10 @@ export type MorningPageInput = {
   notes: string[];
   /** 昨日のこと・今日の予定・気になったことを Claude で取り出した(false なら、ヘッダーだけ) */
   extracted: boolean;
+  /** 習慣ごとの累計(キー順に並べ直し、同じキーは1つ)。無いページは空配列 */
+  habits: HabitInput[];
+  /** このページの日付の日の飲酒。判定できない・送られなかったページは null */
+  drinking: DrinkingInput | null;
 };
 
 export type Normalized = { ok: true; page: MorningPageInput } | { ok: false; date: string; error: string };
@@ -89,6 +101,34 @@ function outfitValue(value: unknown): Outfit | undefined {
   return outfit;
 }
 
+/** habits は [{key, total, streak}]。total は0以上の整数、streak は無ければ null。省略・null は空配列 */
+function habitsValue(value: unknown): HabitInput[] | undefined {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > HABIT_KEYS.length) return undefined;
+  const byKey = new Map<HabitKey, HabitInput>();
+  for (const item of value) {
+    if (!isPlainObject(item)) return undefined;
+    const key = HABIT_KEYS.find((candidate) => candidate === item.key);
+    if (!key || byKey.has(key)) return undefined;
+    const total = wholeNumber(item.total, MAX_HABIT_VALUE);
+    const streak = wholeNumber(item.streak, MAX_HABIT_VALUE);
+    if (total === undefined || total === null || streak === undefined) return undefined;
+    byKey.set(key, { key, total, streak });
+  }
+  return HABIT_KEYS.flatMap((key) => byKey.get(key) ?? []);
+}
+
+/** drinking は {status: "yes"|"no", note}。省略・null は判定なし */
+function drinkingValue(value: unknown): DrinkingInput | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isPlainObject(value) || (value.status !== "yes" && value.status !== "no")) return undefined;
+  const raw = value.note;
+  if (raw !== undefined && raw !== null && typeof raw !== "string") return undefined;
+  const note = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  if (note.length > MAX_DRINKING_NOTE_CHARS) return undefined;
+  return { status: value.status, note };
+}
+
 export function normalizeMorningPage(raw: unknown): Normalized {
   const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const date = typeof input.date === "string" ? input.date : "";
@@ -108,19 +148,27 @@ export function normalizeMorningPage(raw: unknown): Normalized {
   const outfit = outfitValue(input.outfit);
   if (!outfit) return fail(`outfitは{top, middle, bottom}、各段は{item, brand}(それぞれ${MAX_OUTFIT_CHARS}文字までの文字列)で指定してください。`);
 
+  const habits = habitsValue(input.habits);
+  if (!habits) return fail(`habitsは[{key, total, streak}]で指定してください。keyは${HABIT_KEYS.join("・")}のどれか(重複なし)、totalは0以上の整数、streakは0以上の整数かnullです。`);
+  const drinking = drinkingValue(input.drinking);
+  if (drinking === undefined) return fail(`drinkingは{status: "yes"か"no", note}で指定してください。noteは${MAX_DRINKING_NOTE_CHARS}文字までです。`);
+
   const yesterday = list(input.yesterday);
   const plan = list(input.plan);
   const notes = list(input.notes);
   if (!yesterday || !plan || !notes) return fail(`yesterday・plan・notesは${MAX_ITEM_CHARS}文字まで・${MAX_LIST_ITEMS}件までの文字列の配列で指定してください。`);
   if (input.extracted !== undefined && typeof input.extracted !== "boolean") return fail("extractedは真偽値で指定してください。");
 
-  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true } };
+  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true, habits, drinking } };
 }
 
 /** 同じ内容かの判定に使う、キーの並びを固定した JSON(日付は主キーなので含めない)。
- *  服装は書いたページでだけ足す(服装の無いページのハッシュを、服装の列を足す前と同じに保ち、全件を書き直さない) */
+ *  服装・習慣・飲酒は書いたページでだけ足す(服装の無いページのハッシュを、服装の列を足す前と同じに保ち、全件を書き直さない) */
 export function canonicalContent(page: MorningPageInput): string {
   const content: unknown[] = [page.startedAt, page.endedAt, page.minutes, page.place, page.chars, page.yesterday, page.plan, page.notes, page.extracted];
   if (hasOutfit(page.outfit)) content.push(OUTFIT_LAYERS.map(({ key }) => [page.outfit[key].item, page.outfit[key].brand]));
+  // 習慣・飲酒も、あるページだけ足す(服装と同じ。無いページのハッシュは変えない)
+  if (page.habits.length) content.push(page.habits.map((habit) => [habit.key, habit.total, habit.streak]));
+  if (page.drinking) content.push([page.drinking.status, page.drinking.note]);
   return JSON.stringify(content);
 }

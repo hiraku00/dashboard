@@ -14,7 +14,7 @@ const MONTHS = [
 const PLACES = [{ month: "2024-04", place: "自宅", pages: 1 }, { month: "2024-04", place: "自宅（槻木）", pages: 1 }, { month: "2024-04", place: "ホテル(Hi Hotel)", pages: 1 }, { month: "2024-03", place: "7F 中庭", pages: 18 }];
 const TODAY = "2026-01-20";
 
-const view = (patch) => ({ months: MONTHS, monthPlaces: PLACES, firstDate: "2024-03-05", lastDate: "2026-01-19", firstOutfitDate: null, outfitItems: [], outfitBrands: [], outfitDays: 0, month: null, rows: [], reflections: [], search: null, ...patch });
+const view = (patch) => ({ months: MONTHS, monthPlaces: PLACES, firstDate: "2024-03-05", lastDate: "2026-01-19", firstOutfitDate: null, outfitItems: [], outfitBrands: [], outfitDays: 0, habits: [], drinking: [], month: null, rows: [], reflections: [], search: null, ...patch });
 const month = (patch, anchor = patch.month) => buildMorningModel(view(patch), { range: "month", anchor }, TODAY);
 
 describe("buildMorningModel (月次)", () => {

@@ -16,7 +16,7 @@ describe("normalizeMorningPage", () => {
 
   test("a header-only page may leave everything else out", () => {
     const result = normalizeMorningPage({ date: "2026-02-03" });
-    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false } });
+    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false, habits: [], drinking: null } });
   });
 
   test("reads the outfit as item and brand per layer, leaving what is missing empty", () => {
@@ -61,5 +61,34 @@ describe("normalizeMorningPage", () => {
     expect(isPageDate("2024-02-29")).toBe(true);
     expect(isPageDate("2025-02-29")).toBe(false);
     expect(isPageDate("2025-2-1")).toBe(false);
+  });
+});
+
+describe("習慣と飲酒", () => {
+  const habits = [{ key: "reading", total: 105, streak: 0 }, { key: "news", total: 40, streak: null }];
+  test("習慣はキー順に並べ直し、飲酒は status と note を読む", () => {
+    const result = normalizeMorningPage({ ...GOOD, habits, drinking: { status: "yes", note: " ビール2缶 " } });
+    expect(result.page.habits).toEqual([{ key: "news", total: 40, streak: null }, { key: "reading", total: 105, streak: 0 }]);
+    expect(result.page.drinking).toEqual({ status: "yes", note: "ビール2缶" });
+    expect(normalizeMorningPage({ ...GOOD, habits: null, drinking: null }).page).toMatchObject({ habits: [], drinking: null });
+  });
+
+  test("不正な習慣・飲酒は弾く", () => {
+    const bad = (patch) => normalizeMorningPage({ ...GOOD, ...patch }).ok;
+    expect(bad({ habits: [{ key: "yoga", total: 1, streak: null }] })).toBe(false);
+    expect(bad({ habits: [{ key: "news", total: -1, streak: null }] })).toBe(false);
+    expect(bad({ habits: [{ key: "news", total: null, streak: null }] })).toBe(false);
+    expect(bad({ habits: [{ key: "news", total: 1, streak: 1.5 }] })).toBe(false);
+    expect(bad({ habits: [{ key: "news", total: 1 }, { key: "news", total: 2 }] })).toBe(false);
+    expect(bad({ drinking: { status: "maybe" } })).toBe(false);
+    expect(bad({ drinking: { status: "no", note: "あ".repeat(401) } })).toBe(false);
+  });
+
+  test("習慣・飲酒の無いページのハッシュは変わらず、あるページでは変わる", () => {
+    const a = normalizeMorningPage(GOOD).page;
+    const withHabits = normalizeMorningPage({ ...GOOD, habits }).page;
+    expect(canonicalContent(a)).toBe(JSON.stringify([a.startedAt, a.endedAt, a.minutes, a.place, a.chars, a.yesterday, a.plan, a.notes, a.extracted]));
+    expect(canonicalContent(withHabits)).not.toBe(canonicalContent(a));
+    expect(canonicalContent({ ...a, drinking: { status: "no", note: "" } })).not.toBe(canonicalContent(a));
   });
 });

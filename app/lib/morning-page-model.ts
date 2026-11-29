@@ -9,6 +9,7 @@
 import { addDays, daysBetween, weekdayIndex, weekdayLabel } from "./daily-report-summary.ts";
 import { parseReflection } from "./daily-report-reflection.ts";
 import type { Outfit } from "./outfit.ts";
+import { buildHabitStats, type DrinkingDay, type DrinkingRow, type HabitRow, type HabitStats } from "./morning-habits.ts";
 import { PLACE_GROUPS, classifyPlace, emptyPlaceCounts, type PlaceCounts, type PlaceGroup } from "./morning-page-places.ts";
 
 /** 作業日報(画面記録)の最初の日。これ以降の日は、予定と実績を日報の「振り返り」タブで読める */
@@ -17,8 +18,8 @@ export const DAILY_REPORT_START = "2025-12-23";
 export type MorningRange = "month" | "year" | "all";
 export const MORNING_RANGES: [MorningRange, string][] = [["month", "月次"], ["year", "年次"], ["all", "全期間"]];
 /** 機能内タブ(切り口)。サーバーのページ(URLの tab の検証)とクライアントの両方が使うので、ここに置く */
-export type MorningTab = "summary" | "content" | "place" | "outfit";
-export const MORNING_TABS: [MorningTab, string][] = [["summary", "概要"], ["content", "内容"], ["place", "場所"], ["outfit", "服装"]];
+export type MorningTab = "summary" | "content" | "place" | "outfit" | "habits";
+export const MORNING_TABS: [MorningTab, string][] = [["summary", "概要"], ["content", "内容"], ["place", "場所"], ["outfit", "服装"], ["habits", "習慣"]];
 export const isMorningRange = (value: unknown): value is MorningRange => MORNING_RANGES.some(([id]) => id === value);
 
 export type MorningPageRow = {
@@ -61,6 +62,10 @@ export type MorningPageView = {
   outfitBrands: OutfitBrandCount[];
   /** 期間に服装を書いたページの数 */
   outfitDays: number;
+  /** 習慣の累計の行: 期間の直前のページ〜期間の次のページ(全期間はすべて)。習慣のあるページだけ */
+  habits: HabitRow[];
+  /** 期間の飲酒を判定できた日 */
+  drinking: DrinkingRow[];
   /** 月次で開く月(YYYY-MM)。年次・全期間とデータが無いときは null */
   month: string | null;
   /** 月次で開く月のページ */
@@ -79,7 +84,7 @@ export function concernsFromReflection(reflection: ReportReflection): { date: st
 export type DaySource = "extracted" | "report" | "header";
 export type MorningDay = MorningPageRow & { weekday: string; reportLink: string | null; source: DaySource };
 /** 月次のカレンダーの1日。future は今日より後の日 */
-export type CalendarDay = { date: string; day: number; weekday: number; written: boolean; future: boolean; minutes: number | null; chars: number | null; place: string; group: PlaceGroup | null };
+export type CalendarDay = { date: string; day: number; weekday: number; written: boolean; future: boolean; minutes: number | null; chars: number | null; place: string; group: PlaceGroup | null; drinking: DrinkingDay | null };
 export type TrendPoint = { month: string; label: string; daysInMonth: number; pages: number; avgMinutes: number | null; avgChars: number | null; places: PlaceCounts };
 export type PlaceShare = { group: PlaceGroup; label: string; count: number; raw: { place: string; count: number }[] };
 
@@ -106,6 +111,8 @@ export type MorningPageModel = {
   days: MorningDay[];
   /** 服装タブ: 期間の書いた日数と、段・品名ごと・ブランドごとの着た日数(多い順)。firstDate は服装を初めて書いた日 */
   outfit: { firstDate: string | null; days: number; items: OutfitItemCount[]; brands: OutfitBrandCount[] };
+  /** 習慣タブ: 期間の習慣ごとの回数・実施率・累計と、日ごとの状態。飲酒の日数 */
+  habitStats: HabitStats;
   search: { q: string; hits: SearchHit[] } | null;
   empty: boolean;
 };
@@ -224,6 +231,7 @@ export function buildMorningModel(view: MorningPageView, period: { range: Mornin
     };
   });
 
+  const habitStats = buildHabitStats(view.habits, view.drinking, { from, to, today, firstDate: view.firstDate });
   const calendar: MorningPageModel["calendar"] = { lead: 0, days: [] };
   if (range === "month" && anchor) {
     const byDate = new Map(rows.map((row) => [row.date, row]));
@@ -231,7 +239,7 @@ export function buildMorningModel(view: MorningPageView, period: { range: Mornin
     for (let day = 1; day <= daysIn(anchor); day += 1) {
       const date = `${anchor}-${String(day).padStart(2, "0")}`;
       const row = byDate.get(date);
-      calendar.days.push({ date, day, weekday: weekdayIndex(date), written: Boolean(row), future: date > today, minutes: row?.minutes ?? null, chars: row?.chars ?? null, place: row?.place ?? "", group: row ? classifyPlace(row.place) : null });
+      calendar.days.push({ date, day, weekday: weekdayIndex(date), written: Boolean(row), future: date > today, minutes: row?.minutes ?? null, chars: row?.chars ?? null, place: row?.place ?? "", group: row ? classifyPlace(row.place) : null, drinking: habitStats.drinking.days[date] ?? null });
     }
   }
 
@@ -250,6 +258,7 @@ export function buildMorningModel(view: MorningPageView, period: { range: Mornin
     places: placeShares([...placeTotals.entries()].map(([place, count]) => ({ place, count }))),
     days,
     outfit: { firstDate: view.firstOutfitDate, days: view.outfitDays, items: view.outfitItems, brands: view.outfitBrands },
+    habitStats,
     search: view.search,
     empty: months.length === 0,
   };
