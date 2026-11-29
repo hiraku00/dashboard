@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PortalHeader } from "./portal-nav";
 import { MORNING_RANGES, MORNING_TABS, type CalendarDay, type MorningDay, type MorningPageModel, type MorningRange, type MorningTab, type OutfitItemCount, type TrendPoint } from "./lib/morning-page-model";
 import { OUTFIT_LAYERS, type OutfitLayer } from "./lib/outfit";
-import { drinkingState, habitCellState, monthlyOnCounts, yearCalendarLayout, type CellState, type HabitStats } from "./lib/morning-habits";
+import { drinkingState, habitCellState, monthlyOnCounts, withManualDrinking, yearCalendarLayout, type CellState, type DrinkingDay, type HabitStats } from "./lib/morning-habits";
 import type { HabitKey } from "./lib/morning-page-input";
 import { PLACE_GROUPS, classifyPlace, placeGroupLabel, type PlaceGroup } from "./lib/morning-page-places";
 import { weekdayLabel } from "./lib/daily-report-summary";
@@ -64,6 +64,15 @@ export function MorningPageApp({ model, initialTab }: { model: MorningPageModel;
   const [tab, setTab] = useState<MorningTab>(initialTab);
   /** 概要のカレンダーで押した日(内容タブでその日へ送る) */
   const [focus, setFocus] = useState<string | null>(null);
+  /** 飲酒の集計。編集画面で手で直したら、サーバーを読み直さずにここを更新する(月次のカレンダーの印も、ここから作り直す) */
+  const [stats, setStats] = useState(model.habitStats);
+  /** 飲酒の編集画面を開いている日 */
+  const [editing, setEditing] = useState<string | null>(null);
+  const live = useMemo<MorningPageModel>(() => ({
+    ...model,
+    habitStats: stats,
+    calendar: { ...model.calendar, days: model.calendar.days.map((day) => ({ ...day, drinking: stats.drinking.days[day.date] ?? null })) },
+  }), [model, stats]);
 
   const selectTab = (next: MorningTab, hash?: string) => {
     setTab(next);
@@ -105,13 +114,14 @@ export function MorningPageApp({ model, initialTab }: { model: MorningPageModel;
       ) : (
         <>
           <MorningToolbar model={model} tab={tab} />
-          <div hidden={tab !== "summary"}>{hasPages ? <SummaryTab model={model} onOpenDay={openDay} /> : empty}</div>
+          <div hidden={tab !== "summary"}>{hasPages ? <SummaryTab model={live} onOpenDay={openDay} onEditDrinking={setEditing} /> : empty}</div>
           <div hidden={tab !== "content"}><ContentTab model={model} focus={focus} active={tab === "content"} hasPages={hasPages} empty={empty} /></div>
           <div hidden={tab !== "place"}>{hasPages ? <PlaceTab model={model} /> : empty}</div>
           <div hidden={tab !== "outfit"}>{hasPages ? <OutfitTab model={model} onOpenDay={openDay} /> : empty}</div>
-          <div hidden={tab !== "habits"}>{hasPages ? <HabitsTab model={model} /> : empty}</div>
+          <div hidden={tab !== "habits"}>{hasPages ? <HabitsTab model={live} onEditDrinking={setEditing} /> : empty}</div>
         </>
       )}
+      {editing ? <DrinkingDialog key={editing} date={editing} day={stats.drinking.days[editing] ?? null} onClose={() => setEditing(null)} onSaved={(date, manual) => setStats((current) => withManualDrinking(current, date, manual))} /> : null}
     </main>
   );
 }
@@ -286,48 +296,69 @@ function ColumnChart({ points, max, ticks, tickLabel, ariaLabel, render, title, 
 
 /* ───────── 概要 ───────── */
 
-function SummaryTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (date: string) => void }) {
+function SummaryTab({ model, onOpenDay, onEditDrinking }: { model: MorningPageModel; onOpenDay: (date: string) => void; onEditDrinking: (date: string) => void }) {
   return (
     <div className="dr-stack">
       <Figures model={model} />
-      {model.range === "month" ? <MonthCalendar model={model} onOpenDay={onOpenDay} /> : <TrendCharts model={model} />}
+      {model.range === "month" ? <MonthCalendar model={model} onOpenDay={onOpenDay} onEditDrinking={onEditDrinking} /> : <TrendCharts model={model} />}
     </div>
   );
 }
 
-/** 月次: 月曜始まりのカレンダー。色は書いた場所、数字は所要時間。押すと内容タブのその日へ */
-function MonthCalendar({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (date: string) => void }) {
+/** 月次: 月曜始まりのカレンダー。色は書いた場所、数字は所要時間。日を押すと内容タブのその日へ。
+ *  日の右上の印(◆飲んだ・◇飲んでいない・・判定できない、手で直した日は「手」付き)を押すと、その日の飲酒の編集画面 */
+function MonthCalendar({ model, onOpenDay, onEditDrinking }: { model: MorningPageModel; onOpenDay: (date: string) => void; onEditDrinking: (date: string) => void }) {
   const { calendar } = model;
   const [showDrinking, setShowDrinking] = useState(true);
   const usedGroups = PLACE_GROUPS.map((entry) => entry.group).filter((group) => calendar.days.some((day) => day.group === group));
-  const drinkText = (day: CalendarDay) => (showDrinking && day.drinking ? `・${day.drinking.status === "yes" ? `飲んだ${day.drinking.note ? `(${day.drinking.note})` : ""}` : "飲んでいない"}・判定に使ったページ ${shortDate(day.drinking.page)}` : "");
+  const drinkText = (day: CalendarDay) => (showDrinking && day.drinking ? `・${drinkingText(day.drinking)}` : "");
   const label = (day: CalendarDay) => (day.written ? `${shortDate(day.date)} ${minutesText(day.minutes)}${day.chars !== null ? `・${day.chars.toLocaleString("ja-JP")}字` : ""}${day.place ? `・${day.place}` : ""}` : `${shortDate(day.date)} 書かなかった日`) + drinkText(day);
-  const mark = (day: CalendarDay) => (showDrinking && day.drinking?.status === "yes" ? <em className="mp-drink-mark" aria-hidden="true">◆</em> : null);
+  const edit = (day: CalendarDay) => <DrinkEditButton date={day.date} day={day.drinking} onClick={() => onEditDrinking(day.date)} />;
   return (
     <Panel
       title="日ごと"
-      sub="色は書いた場所、数字は書いていた時間。日を押すと、その日の内容を開きます"
+      sub="色は書いた場所、数字は書いていた時間。日を押すと、その日の内容を開きます。右上の飲酒の印を押すと、飲酒を直せます"
       actions={<label className="mp-toggle"><input type="checkbox" checked={showDrinking} onChange={(event) => setShowDrinking(event.target.checked)} />飲酒を重ねる</label>}
     >
       <div className="mp-calendar">
         <div className="mp-cal-row mp-cal-weekdays" aria-hidden="true">{["月", "火", "水", "木", "金", "土", "日"].map((name) => <span key={name}>{name}</span>)}</div>
         <div className="mp-cal-grid" role="group" aria-label={`${model.label}の日ごと`}>
           {Array.from({ length: calendar.lead }, (_, index) => <span key={`lead-${index}`} className="mp-cal-day is-blank" aria-hidden="true" />)}
-          {calendar.days.map((day) => (day.written ? (
-            <button key={day.date} type="button" className={`mp-cal-day is-written${groupClass(day.group)}`} title={label(day)} aria-label={label(day)} onClick={() => onOpenDay(day.date)}>
-              <b>{day.day}</b>
-              {day.minutes === null ? <span>—</span> : <><span className="mp-cal-long">{minutesText(day.minutes)}</span><span className="mp-cal-short">{day.minutes}分</span></>}
-              {mark(day)}
-              <i />
-            </button>
-          ) : (
-            <span key={day.date} className={`mp-cal-day ${day.future ? "is-future" : "is-off"}`} title={day.future ? undefined : label(day)}><b>{day.day}</b>{mark(day)}</span>
-          )))}
+          {calendar.days.map((day) => (
+            <div key={day.date} className="mp-cal-cell">
+              {day.written ? (
+                <button type="button" className={`mp-cal-day is-written${groupClass(day.group)}`} title={label(day)} aria-label={label(day)} onClick={() => onOpenDay(day.date)}>
+                  <b>{day.day}</b>
+                  {day.minutes === null ? <span>—</span> : <><span className="mp-cal-long">{minutesText(day.minutes)}</span><span className="mp-cal-short">{day.minutes}分</span></>}
+                  <i />
+                </button>
+              ) : (
+                <span className={`mp-cal-day ${day.future ? "is-future" : "is-off"}`} title={day.future ? undefined : label(day)}><b>{day.day}</b></span>
+              )}
+              {showDrinking && !day.future ? edit(day) : null}
+            </div>
+          ))}
         </div>
       </div>
       <PlaceLegend groups={usedGroups} />
-      {showDrinking ? <p className="mp-cal-note"><em className="mp-drink-mark" aria-hidden="true">◆</em> 飲んだ日(翌朝のページの記述から判定)</p> : null}
+      {showDrinking ? <p className="mp-cal-note"><em className="mp-drink-mark" aria-hidden="true">◆</em> 飲んだ日、◇ 飲んでいない日、・ 判定できない日(自動判定は翌朝のページの記述から)。<b className="mp-manual-badge">手</b> は手で直した日。印を押すと、飲んだ・飲んでいないを手で決められます</p> : null}
     </Panel>
+  );
+}
+
+/** 飲酒の判定の文(ツールチップ用) */
+function drinkingText(day: DrinkingDay): string {
+  return `${day.status === "yes" ? `飲んだ${day.note ? `(${day.note})` : ""}` : "飲んでいない"}${day.manual ? "・手動" : `・判定に使ったページ ${shortDate(day.page)}`}`;
+}
+
+/** 日の飲酒の印。押すと編集画面を開く(判定が無い日は ・)。手で直した日は「手」のバッジが付く */
+function DrinkEditButton({ date, day, onClick }: { date: string; day: DrinkingDay | null; onClick: () => void }) {
+  const text = `${shortDate(date)} 飲酒: ${day ? drinkingText(day) : "判定できない"}(押すと編集)`;
+  return (
+    <button type="button" className={`mp-drink-edit${day ? ` is-${day.status}` : ""}`} title={text} aria-label={text} onClick={onClick}>
+      <span aria-hidden="true">{day ? (day.status === "yes" ? "◆" : "◇") : "・"}</span>
+      {day?.manual ? <b className="mp-manual-badge" aria-hidden="true">手</b> : null}
+    </button>
   );
 }
 
@@ -675,7 +706,7 @@ const DAY_MARK = { done: "○", none: "–", unknown: "" } as const;
 const DAY_NAME = { done: "やった", none: "やっていない", unknown: "判定できない(翌日のページが無い)" } as const;
 
 /** 習慣: 期間ごとの回数・実施率・累計、月次は日ごとの ○/–(判定できない日は空欄)、飲酒は「飲酒 N日 / 判定できた M日」 */
-function HabitsTab({ model }: { model: MorningPageModel }) {
+function HabitsTab({ model, onEditDrinking }: { model: MorningPageModel; onEditDrinking: (date: string) => void }) {
   const { habitStats: stats } = model;
   if (!stats.hasData) {
     return (
@@ -688,7 +719,7 @@ function HabitsTab({ model }: { model: MorningPageModel }) {
   const monthDays = model.calendar.days;
   const drinkLabel = (date: string) => {
     const entry = drinking.days[date];
-    return entry ? `${shortDate(date)} ${entry.status === "yes" ? "飲んだ" : "飲んでいない"}${entry.note ? `(${entry.note})` : ""}` : `${shortDate(date)} 判定できない`;
+    return entry ? `${shortDate(date)} ${entry.status === "yes" ? "飲んだ" : "飲んでいない"}${entry.note ? `(${entry.note})` : ""}${entry.manual ? "・手動" : ""}(押すと編集)` : `${shortDate(date)} 判定できない(押すと編集)`;
   };
   return (
     <div className="dr-stack">
@@ -713,11 +744,11 @@ function HabitsTab({ model }: { model: MorningPageModel }) {
           </table>
         </div>
       </Panel>
-      {model.range === "year" && model.anchor ? <YearCalendars years={[model.anchor]} stats={stats} /> : null}
-      {model.range === "all" ? <YearCalendars years={calendarYears(stats)} stats={stats} /> : null}
-      {model.range === "all" ? <DrinkingList stats={stats} /> : null}
+      {model.range === "year" && model.anchor ? <YearCalendars years={[model.anchor]} stats={stats} onEditDrinking={onEditDrinking} /> : null}
+      {model.range === "all" ? <YearCalendars years={calendarYears(stats)} stats={stats} onEditDrinking={onEditDrinking} /> : null}
+      {model.range === "all" ? <DrinkingList stats={stats} onEditDrinking={onEditDrinking} /> : null}
       {model.range === "month" ? (
-        <Panel title="日ごと" sub="○ やった、– やっていない、空欄 判定できない。飲酒は ○ が飲んだ日">
+        <Panel title="日ごと" sub="○ やった、– やっていない、空欄 判定できない。飲酒は ○ が飲んだ日(「手」は手で直した日)。飲酒の日を押すと、飲酒を直せます">
           <div className="dr-table-scroll">
             <table className="asset-table mp-habit-grid">
               <thead>
@@ -737,7 +768,13 @@ function HabitsTab({ model }: { model: MorningPageModel }) {
                   <th scope="row">飲酒</th>
                   {monthDays.map((day) => {
                     const entry = drinking.days[day.date];
-                    return <td key={day.date} className={`is-num${entry ? (entry.status === "yes" ? " is-drink" : " is-none") : ""}`} title={drinkLabel(day.date)}>{entry ? (entry.status === "yes" ? "○" : "–") : ""}</td>;
+                    return (
+                      <td key={day.date} className={`is-num${entry ? (entry.status === "yes" ? " is-drink" : " is-none") : ""}`} title={drinkLabel(day.date)}>
+                        <button type="button" className="mp-cell-btn" aria-label={drinkLabel(day.date)} onClick={() => onEditDrinking(day.date)}>
+                          {entry ? (entry.status === "yes" ? "○" : "–") : "·"}{entry?.manual ? <b className="mp-manual-badge" aria-hidden="true">手</b> : null}
+                        </button>
+                      </td>
+                    );
                   })}
                 </tr>
               </tbody>
@@ -771,7 +808,7 @@ const STATE_NAME: Record<CellState, string> = { on: "やった", off: "やって
 
 /** 年のカレンダー(縦が曜日、横が週)。色は3つ(やった・飲んだ=濃い色、やっていない=薄い灰色、判定できない=枠だけ)。マスを押すと、その月の月次へ。
  *  年次は1年、全期間は年ごとに縦に並べる。表示する記録(飲酒・各習慣)は選べる */
-function YearCalendars({ years, stats }: { years: string[]; stats: HabitStats }) {
+function YearCalendars({ years, stats, onEditDrinking }: { years: string[]; stats: HabitStats; onEditDrinking: (date: string) => void }) {
   const [series, setSeries] = useState<"drinking" | HabitKey>("drinking");
   const isDrinking = series === "drinking";
   const seriesLabel = SERIES.find((entry) => entry.value === series)!.label;
@@ -780,14 +817,16 @@ function YearCalendars({ years, stats }: { years: string[]; stats: HabitStats })
   const stateOf = (date: string): CellState | null => (isDrinking ? drinkingState(stats, date) : habitCellState(habit!.days[date]));
   const name = (state: CellState) => (isDrinking ? (state === "on" ? "飲んだ" : state === "off" ? "飲んでいない" : "判定できない") : STATE_NAME[state]);
   return (
-    <Panel title="年のカレンダー" sub={`${seriesLabel}。濃い色は${onWord}日、薄い灰色は違う日、枠だけは判定できない日(翌朝のページが無い)。マスを押すと、その月へ`}>
+    <Panel title="年のカレンダー" sub={isDrinking
+      ? "飲酒。濃い色は飲んだ日、薄い灰色は飲んでいない日、枠だけは判定できない日(翌朝のページが無い)、白い点は手で直した日。マスを押すと、その日の飲酒を直せます。月の名前を押すと、その月へ"
+      : `${seriesLabel}。濃い色は${onWord}日、薄い灰色は違う日、枠だけは判定できない日(翌朝のページが無い)。マスを押すと、その月へ`}>
       <Chips label="表示する記録" value={series} options={SERIES} onChange={setSeries} />
-      {years.map((year) => <YearCalendar key={year} year={year} stateOf={stateOf} describe={(date, state) => `${shortDate(date)} ${name(state)}${isDrinking && stats.drinking.days[date]?.note ? `(${stats.drinking.days[date].note})` : ""}`} drinking={isDrinking} />)}
+      {years.map((year) => <YearCalendar key={year} year={year} stateOf={stateOf} describe={(date, state) => `${shortDate(date)} ${name(state)}${isDrinking && stats.drinking.days[date]?.note ? `(${stats.drinking.days[date].note})` : ""}${isDrinking && stats.drinking.days[date]?.manual ? "・手動" : ""}${isDrinking ? "(押すと編集)" : ""}`} drinking={isDrinking} manualOf={(date) => isDrinking && Boolean(stats.drinking.days[date]?.manual)} onPick={isDrinking ? onEditDrinking : undefined} />)}
     </Panel>
   );
 }
 
-function YearCalendar({ year, stateOf, describe, drinking }: { year: string; stateOf: (date: string) => CellState | null; describe: (date: string, state: CellState) => string; drinking: boolean }) {
+function YearCalendar({ year, stateOf, describe, drinking, manualOf, onPick }: { year: string; stateOf: (date: string) => CellState | null; describe: (date: string, state: CellState) => string; drinking: boolean; manualOf: (date: string) => boolean; onPick?: (date: string) => void }) {
   const { columns, monthStarts } = yearCalendarLayout(year);
   const counts = monthlyOnCounts(year, stateOf);
   const total = counts.reduce((sum, entry) => sum + entry.count, 0);
@@ -798,8 +837,8 @@ function YearCalendar({ year, stateOf, describe, drinking }: { year: string; sta
       <p className="mp-yc-title"><b>{year}年</b> {total}日</p>
       <div className="mp-yc-main">
         <div className="mp-yc-scroll">
-          <div className="mp-yc-months" style={style} aria-hidden="true">
-            {monthStarts.map(({ month, column }) => <span key={month} style={{ gridColumn: column + 1 }}>{Number(month.slice(5, 7))}月</span>)}
+          <div className="mp-yc-months" style={style}>
+            {monthStarts.map(({ month, column }) => <Link key={month} href={morningHref("month", month, "summary")} prefetch={false} className="mp-yc-month" style={{ gridColumn: column + 1 }}>{Number(month.slice(5, 7))}月</Link>)}
           </div>
           <div className="mp-yc-body">
             <div className="mp-yc-weekdays" aria-hidden="true">{["月", "", "水", "", "金", "", "日"].map((label, index) => <span key={index}>{label}</span>)}</div>
@@ -809,7 +848,10 @@ function YearCalendar({ year, stateOf, describe, drinking }: { year: string; sta
                 if (!date) return <span key={`${column}-${row}`} className="mp-yc-cell is-void" aria-hidden="true" />;
                 if (!state) return <span key={date} className="mp-yc-cell is-out" aria-hidden="true" />;
                 const text = describe(date, state);
-                return <Link key={date} href={morningHref("month", date.slice(0, 7), "summary")} prefetch={false} className={`mp-yc-cell is-${state}`} title={text} aria-label={text} />;
+                const className = `mp-yc-cell is-${state}${manualOf(date) ? " is-manual" : ""}`;
+                // 飲酒は、マスを押すと編集画面(月へは月の名前から)。ほかの習慣は、マスを押すとその月へ
+                if (onPick) return <button key={date} type="button" className={className} title={text} aria-label={text} onClick={() => onPick(date)} />;
+                return <Link key={date} href={morningHref("month", date.slice(0, 7), "summary")} prefetch={false} className={className} title={text} aria-label={text} />;
               }))}
             </div>
           </div>
@@ -829,21 +871,22 @@ function YearCalendar({ year, stateOf, describe, drinking }: { year: string; sta
 }
 
 /** 全期間: 飲酒日の一覧(新しい日が上)。日付を押すと、その日の内容を開く */
-function DrinkingList({ stats }: { stats: HabitStats }) {
+function DrinkingList({ stats, onEditDrinking }: { stats: HabitStats; onEditDrinking: (date: string) => void }) {
   const rows = Object.entries(stats.drinking.days).filter(([, day]) => day.status === "yes").sort(([a], [b]) => (a < b ? 1 : -1));
   return (
-    <Panel title="飲酒日の一覧" sub={`${rows.length}日。新しい日から。日付を押すと、その日の内容を開きます`}>
+    <Panel title="飲酒日の一覧" sub={`${rows.length}日。新しい日から。日付を押すと、その日の内容を開きます。「編集」を押すと、飲酒を直せます`}>
       {rows.length ? (
         <div className="dr-table-scroll">
           <table className="asset-table mp-outfit-table">
-            <thead><tr><th scope="col">日付</th><th scope="col">曜日</th><th scope="col">メモ</th><th scope="col">判定に使ったページ</th></tr></thead>
+            <thead><tr><th scope="col">日付</th><th scope="col">曜日</th><th scope="col">メモ</th><th scope="col">判定</th><th scope="col"><span className="mp-sr">操作</span></th></tr></thead>
             <tbody>
               {rows.map(([date, day]) => (
                 <tr key={date}>
                   <th scope="row"><Link href={morningHref("month", date.slice(0, 7), "content", dayId(date))} prefetch={false}>{`${date.slice(0, 4)}/${shortDate(date)}`}</Link></th>
                   <td>{weekdayLabel(date)}</td>
                   <td className="mp-wrap">{day.note || <span className="mp-faint">—</span>}</td>
-                  <td>{shortDate(day.page)}</td>
+                  <td>{day.manual ? <><b className="mp-manual-badge">手</b> 手動</> : `ページ ${shortDate(day.page)}`}</td>
+                  <td><button type="button" className="mp-edit-link" aria-label={`${shortDate(date)}の飲酒を編集`} onClick={() => onEditDrinking(date)}>編集</button></td>
                 </tr>
               ))}
             </tbody>
@@ -851,5 +894,73 @@ function DrinkingList({ stats }: { stats: HabitStats }) {
         </div>
       ) : <p className="dr-empty">飲酒日はありません。</p>}
     </Panel>
+  );
+}
+
+/* ───────── 飲酒の編集画面 ───────── */
+
+type Manual = { status: "yes" | "no"; note: string };
+
+/** 1日の飲酒を手で直す小さな画面。現在の判定(自動/手動)と自動判定の根拠を見せ、「飲んだ」「飲んでいない」で手動の値を保存、
+ *  「自動判定に戻す」で手動の値を消す。自動の判定(auto-daily-report が送る値)は書き換えない。保存・取り消しが済んだら onSaved で画面の集計を更新する */
+function DrinkingDialog({ date, day, onClose, onSaved }: { date: string; day: DrinkingDay | null; onClose: () => void; onSaved: (date: string, manual: Manual | null) => void }) {
+  const [note, setNote] = useState(day?.manual ? day.note : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const url = `/api/morning-pages/drinking/${date}`;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  async function send(init: RequestInit, next: Manual | null) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(url, init);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        setError(body?.error ?? "保存できませんでした。時間をおいてもう一度試してください。");
+        return;
+      }
+      onSaved(date, next);
+      onClose();
+    } catch {
+      setError("保存できませんでした。通信を確かめてください。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const save = (status: "yes" | "no") => { const value = { status, note: note.trim() }; return send({ method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(value) }, value); };
+
+  const word = (value: { status: "yes" | "no" }) => (value.status === "yes" ? "飲んだ" : "飲んでいない");
+  const auto = day?.auto ?? null;
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+      <div className="editor mp-drink-dialog" role="dialog" aria-modal="true" aria-labelledby="mp-drink-title">
+        <div className="editor-heading">
+          <h2 id="mp-drink-title">{date.slice(0, 4)}/{shortDate(date)}({weekdayLabel(date)})の飲酒</h2>
+          <button type="button" className="close-button" aria-label="閉じる" disabled={busy} onClick={onClose}>×</button>
+        </div>
+        <dl className="mp-drink-facts">
+          <dt>現在の判定</dt>
+          <dd>{day ? <><b>{word(day)}</b>{day.manual ? <> <b className="mp-manual-badge">手</b> 手動</> : "(自動)"}{day.manual && day.note ? <span className="mp-faint">・メモ: {day.note}</span> : null}</> : "判定できない(自動の判定がありません)"}</dd>
+          <dt>自動判定</dt>
+          <dd>{auto ? <>{word(auto)}{auto.note ? <span className="mp-faint">・根拠: {auto.note}</span> : null}<span className="mp-faint">・判定に使ったページ {shortDate(day?.page ?? date)}</span></> : "なし(翌朝のページが無い・判定できなかった日)"}</dd>
+        </dl>
+        <label className="mp-drink-note">メモ(手で直した理由など。400字まで)
+          <textarea value={note} maxLength={400} rows={3} disabled={busy} onChange={(event) => setNote(event.target.value)} />
+        </label>
+        {error ? <p className="notice" role="alert">{error}</p> : null}
+        <div className="mp-drink-actions">
+          <button type="button" className="mp-drink-yes" disabled={busy} onClick={() => save("yes")}>飲んだ</button>
+          <button type="button" className="mp-drink-no" disabled={busy} onClick={() => save("no")}>飲んでいない</button>
+          <button type="button" className="cancel-button" disabled={busy || !day?.manual} title={day?.manual ? undefined : "手で直した値がある日だけ戻せます"} onClick={() => send({ method: "DELETE" }, null)}>自動判定に戻す</button>
+        </div>
+        <p className="mp-faint">手で直した値は、自動判定とは別に保存します。auto-daily-report から送り直しても消えません。</p>
+      </div>
+    </div>
   );
 }

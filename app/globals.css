@@ -1252,6 +1252,33 @@ button.mp-cal-day:hover,button.mp-cal-day:focus-visible { border-color:var(--blu
 :root[data-theme="dark"] { --yc-on:#f59e0b; --yc-on-habit:#34d399; --yc-off:#3a3b42; --yc-frame:#8e8e93; }
 .mp-toggle { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:14px; cursor:pointer; }
 .mp-drink-mark { position:absolute; top:4px; right:6px; color:var(--yc-on); font-size:13px; font-style:normal; line-height:1; }
+/* 飲酒の編集: 日の右上の印(押すと編集画面)、手で直した日の「手」バッジ、編集画面 */
+.mp-cal-cell { position:relative; display:flex; }
+.mp-cal-cell > .mp-cal-day { flex:1; min-width:0; }
+.mp-drink-edit { position:absolute; top:2px; right:2px; z-index:1; display:inline-flex; align-items:center; gap:2px; min-width:26px; min-height:26px; justify-content:center; border:0; border-radius:8px; background:transparent; padding:2px 4px; color:var(--faint); font-size:13px; line-height:1; cursor:pointer; }
+.mp-drink-edit.is-yes { color:var(--yc-on); }
+.mp-drink-edit:hover,.mp-drink-edit:focus-visible { background:var(--blue-soft); outline:1px solid var(--blue); }
+.mp-manual-badge { display:inline-block; border:1px solid currentColor; border-radius:4px; padding:0 2px; color:var(--blue-strong); font-size:10px; font-weight:700; line-height:1.3; }
+.mp-cell-btn { display:inline-flex; align-items:center; gap:1px; min-width:100%; justify-content:center; border:0; background:transparent; padding:0; color:inherit; font:inherit; cursor:pointer; }
+.mp-cell-btn:hover,.mp-cell-btn:focus-visible { background:var(--blue-soft); outline:1px solid var(--blue); }
+.mp-edit-link { border:0; background:transparent; color:var(--blue-strong); font:inherit; text-decoration:underline; cursor:pointer; }
+.mp-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+button.mp-yc-cell { position:relative; border:0; padding:0; cursor:pointer; }
+button.mp-yc-cell:hover,button.mp-yc-cell:focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+.mp-yc-cell.is-manual { position:relative; }
+.mp-yc-cell.is-manual::after { content:""; position:absolute; inset:4px; border-radius:50%; background:#fff; opacity:.9; }
+.mp-yc-month { color:inherit; text-decoration:none; }
+.mp-yc-month:hover { color:var(--blue-strong); text-decoration:underline; }
+.mp-drink-dialog { width:min(520px,100%); }
+.mp-drink-facts { display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; margin:8px 0 12px; font-size:14px; }
+.mp-drink-facts dt { color:var(--muted); }
+.mp-drink-facts dd { margin:0; }
+.mp-drink-note { display:block; margin-bottom:10px; color:#414148; font-size:13px; font-weight:650; }
+.mp-drink-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
+.mp-drink-actions button { min-height:40px; border-radius:11px; padding:8px 16px; font:inherit; font-weight:650; cursor:pointer; }
+.mp-drink-yes { border:1px solid var(--yc-on); background:var(--yc-on); color:#fff; }
+.mp-drink-no { border:1px solid var(--line); background:#fff; color:var(--ink); }
+.mp-drink-actions button:disabled { opacity:.55; cursor:not-allowed; }
 .mp-cal-note { margin:8px 0 0; color:var(--muted); font-size:14px; }
 .mp-cal-note .mp-drink-mark { position:static; }
 .mp-wrap { white-space:normal !important; min-width:12em; }

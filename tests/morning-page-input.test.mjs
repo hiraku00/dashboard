@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { canonicalContent, isPageDate, normalizeMorningPage } from "../app/lib/morning-page-input.ts";
+import { canonicalContent, isPageDate, normalizeManualDrinking, normalizeMorningPage } from "../app/lib/morning-page-input.ts";
 
 const GOOD = {
   date: "2024-04-15", startedAt: "09:53", endedAt: "10:31", minutes: 38, place: "自宅", chars: 1301,
@@ -16,7 +16,7 @@ describe("normalizeMorningPage", () => {
 
   test("a header-only page may leave everything else out", () => {
     const result = normalizeMorningPage({ date: "2026-02-03" });
-    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false, habits: [], drinking: null } });
+    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false, habits: [], drinking: null, manualDrinking: null } });
   });
 
   test("reads the outfit as item and brand per layer, leaving what is missing empty", () => {
@@ -96,11 +96,11 @@ describe("習慣と飲酒", () => {
 describe("pageWritten: false (飲酒だけの日)", () => {
   test("accepts a date with only a drinking record", () => {
     const result = normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking: { status: "yes", note: " 明け方まで\n飲んだ " } });
-    expect(result).toEqual({ ok: true, drinkingOnly: { date: "2026-08-11", drinking: { status: "yes", note: "明け方まで 飲んだ" } } });
+    expect(result).toEqual({ ok: true, drinkingOnly: { date: "2026-08-11", drinking: { status: "yes", note: "明け方まで 飲んだ" }, manual: false } });
   });
 
   test("ignores the page fields, and needs a valid drinking", () => {
-    expect(normalizeMorningPage({ ...GOOD, pageWritten: false, drinking: { status: "no" } })).toEqual({ ok: true, drinkingOnly: { date: GOOD.date, drinking: { status: "no", note: "" } } });
+    expect(normalizeMorningPage({ ...GOOD, pageWritten: false, drinking: { status: "no" } })).toEqual({ ok: true, drinkingOnly: { date: GOOD.date, drinking: { status: "no", note: "" }, manual: false } });
     for (const drinking of [undefined, null, { status: "maybe" }, { status: "no", note: "あ".repeat(401) }]) {
       expect(normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking }).ok).toBe(false);
     }
@@ -115,3 +115,40 @@ describe("pageWritten: false (飲酒だけの日)", () => {
   });
 });
 
+
+describe("drinking の manual: true(手で直した値)", () => {
+  test("ページのある日: 自動の値(drinking)には入れず、manualDrinking に入れる。ハッシュは変えない", () => {
+    const result = normalizeMorningPage({ ...GOOD, drinking: { status: "yes", note: " 手で直した ", manual: true } });
+    expect(result.page).toMatchObject({ drinking: null, manualDrinking: { status: "yes", note: "手で直した" } });
+    expect(canonicalContent(result.page)).toBe(canonicalContent(normalizeMorningPage(GOOD).page));
+    // manual が無い・false は今までどおり自動の値
+    for (const manual of [undefined, false]) {
+      expect(normalizeMorningPage({ ...GOOD, drinking: { status: "no", manual } }).page).toMatchObject({ drinking: { status: "no", note: "" }, manualDrinking: null });
+    }
+  });
+
+  test("pageWritten: false の日も manual を読む", () => {
+    expect(normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking: { status: "no", note: "", manual: true } }))
+      .toEqual({ ok: true, drinkingOnly: { date: "2026-08-11", drinking: { status: "no", note: "" }, manual: true } });
+  });
+
+  test("manual が真偽値でなければ、その件のエラー", () => {
+    expect(normalizeMorningPage({ ...GOOD, drinking: { status: "yes", manual: "true" } }).ok).toBe(false);
+    expect(normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking: { status: "yes", manual: 1 } }).ok).toBe(false);
+  });
+});
+
+describe("normalizeManualDrinking(画面の編集 API の本文)", () => {
+  test("status と note を読み、noteは整えて400字まで", () => {
+    expect(normalizeManualDrinking({ status: "yes", note: " 外食で\n飲んだ " })).toEqual({ ok: true, drinking: { status: "yes", note: "外食で 飲んだ" } });
+    expect(normalizeManualDrinking({ status: "no" })).toEqual({ ok: true, drinking: { status: "no", note: "" } });
+    expect(normalizeManualDrinking({ status: "no", note: "あ".repeat(400) }).ok).toBe(true);
+    expect(normalizeManualDrinking({ status: "no", note: "あ".repeat(401) }).ok).toBe(false);
+  });
+
+  test("status が無い・不正、本文が無い・オブジェクトでないものは拒否する", () => {
+    for (const body of [null, undefined, "yes", [], {}, { note: "x" }, { status: "maybe" }, { status: null }, { status: "yes", note: 5 }]) {
+      expect(normalizeManualDrinking(body).ok).toBe(false);
+    }
+  });
+});

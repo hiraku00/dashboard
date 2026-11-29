@@ -40,12 +40,14 @@ export type MorningPageInput = {
   extracted: boolean;
   /** 習慣ごとの累計(キー順に並べ直し、同じキーは1つ)。無いページは空配列 */
   habits: HabitInput[];
-  /** このページの日付の日の飲酒。判定できない・送られなかったページは null */
+  /** このページの日付の日の飲酒(自動の判定)。判定できない・送られなかったページは null。manual: true で送られたものはここに入れない */
   drinking: DrinkingInput | null;
+  /** drinking に manual: true を付けて送られた、手で直した飲酒(morning_drinking_manual へ入れる。ページの内容ハッシュには入れない) */
+  manualDrinking: DrinkingInput | null;
 };
 
-/** ページを書かなかった日の飲酒(pageWritten: false)。ページの行ではなく、その日の飲酒だけ */
-export type DrinkingOnlyInput = { date: string; drinking: DrinkingInput };
+/** ページを書かなかった日の飲酒(pageWritten: false)。ページの行ではなく、その日の飲酒だけ。manual は drinking に manual: true が付いていたか */
+export type DrinkingOnlyInput = { date: string; drinking: DrinkingInput; manual: boolean };
 
 export type Normalized =
   | { ok: true; page: MorningPageInput; drinkingOnly?: undefined }
@@ -124,15 +126,23 @@ function habitsValue(value: unknown): HabitInput[] | undefined {
   return HABIT_KEYS.flatMap((key) => byKey.get(key) ?? []);
 }
 
-/** drinking は {status: "yes"|"no", note}。省略・null は判定なし */
-function drinkingValue(value: unknown): DrinkingInput | null | undefined {
+/** drinking は {status: "yes"|"no", note, manual?: boolean}。省略・null は判定なし。manual は真偽値以外なら不正 */
+function drinkingValue(value: unknown): (DrinkingInput & { manual: boolean }) | null | undefined {
   if (value === undefined || value === null) return null;
   if (!isPlainObject(value) || (value.status !== "yes" && value.status !== "no")) return undefined;
+  if (value.manual !== undefined && typeof value.manual !== "boolean") return undefined;
   const raw = value.note;
   if (raw !== undefined && raw !== null && typeof raw !== "string") return undefined;
   const note = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (note.length > MAX_DRINKING_NOTE_CHARS) return undefined;
-  return { status: value.status, note };
+  return { status: value.status, note, manual: value.manual === true };
+}
+
+/** 画面の編集(PUT /api/morning-pages/drinking/:date)の本文 {status: "yes"|"no", note}。manual は読まない(いつも手動) */
+export function normalizeManualDrinking(raw: unknown): { ok: true; drinking: DrinkingInput } | { ok: false; error: string } {
+  const drinking = isPlainObject(raw) && raw.status !== undefined ? drinkingValue(raw) : null;
+  if (!drinking) return { ok: false, error: `{status: "yes"か"no", note}を指定してください。noteは${MAX_DRINKING_NOTE_CHARS}文字までです。` };
+  return { ok: true, drinking: { status: drinking.status, note: drinking.note } };
 }
 
 export function normalizeMorningPage(raw: unknown): Normalized {
@@ -146,7 +156,7 @@ export function normalizeMorningPage(raw: unknown): Normalized {
   if (input.pageWritten === false) {
     const only = drinkingValue(input.drinking);
     if (!only) return fail(`pageWrittenがfalseの日は、drinking({status: "yes"か"no", note})が必要です。noteは${MAX_DRINKING_NOTE_CHARS}文字までです。`);
-    return { ok: true, drinkingOnly: { date, drinking: only } };
+    return { ok: true, drinkingOnly: { date, drinking: { status: only.status, note: only.note }, manual: only.manual } };
   }
 
   const startedAt = clock(input.startedAt);
@@ -173,7 +183,10 @@ export function normalizeMorningPage(raw: unknown): Normalized {
   if (!yesterday || !plan || !notes) return fail(`yesterday・plan・notesは${MAX_ITEM_CHARS}文字まで・${MAX_LIST_ITEMS}件までの文字列の配列で指定してください。`);
   if (input.extracted !== undefined && typeof input.extracted !== "boolean") return fail("extractedは真偽値で指定してください。");
 
-  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true, habits, drinking } };
+  // manual: true の飲酒は、自動の値には入れず、手動の値として別に持つ(手動の値を自動の送り直しで消さず、自動の値も汚さない)
+  const [auto, manual] = drinking?.manual ? [null, drinking] : [drinking, null];
+  const plain = (value: (DrinkingInput & { manual: boolean }) | null): DrinkingInput | null => (value ? { status: value.status, note: value.note } : null);
+  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true, habits, drinking: plain(auto), manualDrinking: plain(manual) } };
 }
 
 /** 同じ内容かの判定に使う、キーの並びを固定した JSON(日付は主キーなので含めない)。

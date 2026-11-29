@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, test } from "vitest";
 import { ensureSchema } from "@/db";
 import { POST as ingestPost } from "@/app/api/morning-pages/route";
+import { DELETE as manualDelete, PUT as manualPut } from "@/app/api/morning-pages/drinking/[date]/route";
 import { buildMorningModel } from "@/app/lib/morning-page-model";
 import { morningPageView } from "@/app/lib/queries/morning-page";
 
@@ -243,5 +244,117 @@ describe("pages in the daily report period are filled from the report's reflecti
 
     const found = buildMorningModel(await morningPageView({ range: "all", anchor: null }, "タイヤ"), { range: "all", anchor: null }, TODAY);
     expect(found.search?.hits).toContainEqual({ date: "2026-03-11", kind: "notes", text: "タイヤの空気が少ない" });
+  });
+});
+
+// 画面で手で直した飲酒(morning_drinking_manual)。自動の判定とは別に持ち、画面では優先し、送り直しでは消えない。
+describe("manual drinking", () => {
+  const put = (date: string, body: unknown, headers: Record<string, string> = BROWSER) =>
+    manualPut(new Request(`http://x/api/morning-pages/drinking/${date}`, { method: "PUT", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }), { params: Promise.resolve({ date }) });
+  const del = (date: string) => manualDelete(new Request(`http://x/api/morning-pages/drinking/${date}`, { method: "DELETE", headers: BROWSER }), { params: Promise.resolve({ date }) });
+  const manualRow = (date: string) => env.DB.prepare("SELECT status, note FROM morning_drinking_manual WHERE page_date = ?").bind(date).first();
+  const month = async (anchor: string) => {
+    const view = await morningPageView({ range: "month", anchor }, "");
+    return { view, model: buildMorningModel(view, { range: "month", anchor }, TODAY) };
+  };
+
+  test("PUT validates the date and body, and stores the value without touching the page", async () => {
+    await ingest({ pages: [page("2020-03-10", { drinking: { status: "yes", note: "ビール" } })] });
+    const before = await env.DB.prepare("SELECT content_hash, drinking_status, drinking_note, updated_at FROM morning_pages WHERE page_date = ?").bind("2020-03-10").first();
+
+    for (const date of ["2020-02-30", "2020-3-1", "abc"]) expect((await put(date, { status: "yes", note: "" })).status).toBe(400);
+    for (const body of [{ status: "maybe" }, { note: "x" }, { status: "yes", note: "あ".repeat(401) }, "not json", null]) expect((await put("2020-03-10", body)).status).toBe(400);
+    expect(await manualRow("2020-03-10")).toBeNull();
+
+    const ok = await put("2020-03-10", { status: "no", note: " 誤判定 " });
+    expect(ok.status).toBe(200);
+    expect(await manualRow("2020-03-10")).toEqual({ status: "no", note: "誤判定" });
+    expect(await env.DB.prepare("SELECT content_hash, drinking_status, drinking_note, updated_at FROM morning_pages WHERE page_date = ?").bind("2020-03-10").first()).toEqual(before);
+    // 上書きもできる
+    await put("2020-03-10", { status: "yes", note: "" });
+    expect(await manualRow("2020-03-10")).toEqual({ status: "yes", note: "" });
+    expect((await del("2020-03-10")).status).toBe(200);
+    expect((await del("2020-02-30")).status).toBe(400);
+  });
+
+  test("the manual value replaces the automatic one in the view, survives a resend, and DELETE brings the automatic one back", async () => {
+    const auto = page("2020-04-05", { drinking: { status: "yes", note: "ワインの話" } });
+    await ingest({ pages: [auto, page("2020-04-06"), page("2020-04-08", { drinking: { status: "no", note: "" } })] });
+    expect((await put("2020-04-05", { status: "no", note: "話だけだった" })).status).toBe(200);
+
+    let { view, model } = await month("2020-04");
+    expect(view.drinking).toEqual([
+      { date: "2020-04-05", status: "no", note: "話だけだった", manual: true, auto: { status: "yes", note: "ワインの話" } },
+      { date: "2020-04-08", status: "no", note: "" },
+    ]);
+    expect(model.habitStats.drinking).toMatchObject({ yes: 0, judged: 2 });
+    expect(model.calendar.days.find((d) => d.date === "2020-04-05")!.drinking).toMatchObject({ status: "no", manual: true, auto: { status: "yes", note: "ワインの話" } });
+
+    // 自動の値の送り直し(同じ内容も、内容が変わったものも)で、手動の値は消えない
+    expect((await ingest({ pages: [auto] })).body).toMatchObject({ skipped: 1 });
+    expect((await ingest({ pages: [{ ...auto, drinking: { status: "yes", note: "ワインを飲んだ" } }] })).body).toMatchObject({ updated: 1 });
+    expect((await ingest({ pages: [{ date: "2020-04-05", pageWritten: false, drinking: { status: "yes", note: "別の判定" } }] })).body).toMatchObject({ updated: 1 });
+    expect(await manualRow("2020-04-05")).toEqual({ status: "no", note: "話だけだった" });
+    ({ view, model } = await month("2020-04"));
+    expect(view.drinking[0]).toMatchObject({ date: "2020-04-05", status: "no", manual: true, auto: { status: "yes", note: "別の判定" } });
+    expect(model.habitStats.drinking).toMatchObject({ yes: 0, judged: 2 });
+
+    // 年次・全期間にも反映される
+    expect((await morningPageView({ range: "year", anchor: "2020" }, "")).drinking.find((row) => row.date === "2020-04-05")).toMatchObject({ manual: true });
+    expect((await morningPageView({ range: "all", anchor: null }, "")).drinking.find((row) => row.date === "2020-04-05")).toMatchObject({ manual: true });
+
+    // DELETE で自動の判定に戻る(削除しても自動の値は残っている)
+    expect(await (await del("2020-04-05")).json()).toMatchObject({ ok: true, deleted: true });
+    expect(await (await del("2020-04-05")).json()).toMatchObject({ deleted: false });
+    ({ view, model } = await month("2020-04"));
+    expect(view.drinking[0]).toEqual({ date: "2020-04-05", status: "yes", note: "別の判定" });
+    expect(model.habitStats.drinking).toMatchObject({ yes: 1, judged: 2 });
+  });
+
+  test("a day with no page or no automatic judgement can be decided by hand, and then counts as judged", async () => {
+    await ingest({ pages: [page("2020-05-01"), page("2020-05-20")] });
+    expect((await month("2020-05")).model.habitStats.drinking).toMatchObject({ yes: 0, judged: 0 });
+    await put("2020-05-10", { status: "yes", note: "友人と" }); // ページの無い日
+    await put("2020-05-01", { status: "no", note: "" }); // ページはあるが判定の無い日
+    const { view, model } = await month("2020-05");
+    expect(view.rows.map((row) => row.date)).toEqual(["2020-05-01", "2020-05-20"]); // ページの数は増えない
+    expect(model.habitStats.drinking).toMatchObject({ yes: 1, judged: 2 });
+    expect(model.calendar.days.find((d) => d.date === "2020-05-10")!.drinking).toMatchObject({ status: "yes", note: "友人と", manual: true, auto: null });
+    expect(model.habitStats.habits.find((h) => h.key === "morning_page")!.days["2020-05-10"]).toBe("none");
+    await del("2020-05-10");
+    await del("2020-05-01");
+    expect((await month("2020-05")).model.habitStats.drinking).toMatchObject({ yes: 0, judged: 0 });
+  });
+
+  test("POST with drinking.manual: true stores a manual value only, for a written page and for a day without one", async () => {
+    const result = await ingest({ pages: [
+      page("2020-06-02", { drinking: { status: "yes", note: "手で直した", manual: true } }),
+      { date: "2020-06-03", pageWritten: false, drinking: { status: "no", note: "飲んでいない", manual: true } },
+    ] });
+    expect(result.body).toMatchObject({ created: 2, errors: 0 });
+    expect(await manualRow("2020-06-02")).toEqual({ status: "yes", note: "手で直した" });
+    expect(await manualRow("2020-06-03")).toEqual({ status: "no", note: "飲んでいない" });
+    // 自動の値としては書かない
+    expect(await env.DB.prepare("SELECT drinking_status FROM morning_pages WHERE page_date = ?").bind("2020-06-02").first()).toEqual({ drinking_status: null });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM morning_drinking_days WHERE page_date = ?").bind("2020-06-03").first()).toEqual({ n: 0 });
+
+    // 同じ内容は skipped、手動の値だけ変えると updated
+    const again = [page("2020-06-02", { drinking: { status: "yes", note: "手で直した", manual: true } }), { date: "2020-06-03", pageWritten: false, drinking: { status: "no", note: "飲んでいない", manual: true } }];
+    expect((await ingest({ pages: again })).body).toMatchObject({ skipped: 2 });
+    expect((await ingest({ pages: [page("2020-06-02", { drinking: { status: "no", note: "やはり", manual: true } })] })).body).toMatchObject({ updated: 1 });
+    expect(await manualRow("2020-06-02")).toEqual({ status: "no", note: "やはり" });
+    expect((await ingest({ pages: [{ date: "2020-06-03", pageWritten: false, drinking: { status: "yes", note: "", manual: true } }] })).body).toMatchObject({ updated: 1 });
+
+    // manual の無い送信は、手動の値を上書きしない(自動の値は自動の列へ)
+    await ingest({ pages: [page("2020-06-02", { drinking: { status: "yes", note: "自動" } }), { date: "2020-06-03", pageWritten: false, drinking: { status: "no", note: "自動" } }] });
+    expect(await manualRow("2020-06-02")).toEqual({ status: "no", note: "やはり" });
+    expect(await manualRow("2020-06-03")).toEqual({ status: "yes", note: "" });
+    const { view } = await month("2020-06");
+    expect(view.drinking).toEqual([
+      { date: "2020-06-02", status: "no", note: "やはり", manual: true, auto: { status: "yes", note: "自動" } },
+      { date: "2020-06-03", status: "yes", note: "", manual: true, auto: { status: "no", note: "自動" } },
+    ]);
+    // manual が真偽値でない件はその件のエラー
+    expect((await ingest({ pages: [{ date: "2020-06-04", pageWritten: false, drinking: { status: "yes", manual: "yes" } }] })).body).toMatchObject({ errors: 1 });
   });
 });
