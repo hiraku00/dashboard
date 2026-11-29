@@ -88,7 +88,10 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     db.prepare(`SELECT COUNT(*) AS days FROM morning_pages WHERE (outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AND ${scope}`).bind(period.anchor),
     // 習慣(累計の行と、判定できた飲酒日)
     (period.range === "all" ? db.prepare(habitRangeSql("all")) : db.prepare(habitRangeSql(period.range)).bind(period.anchor)),
-    db.prepare(`SELECT page_date, drinking_status, drinking_note FROM morning_pages WHERE drinking_status IS NOT NULL AND ${scope} ORDER BY page_date`).bind(period.anchor),
+    // ページの無い日の飲酒も含める(morning_drinking_days は、ページが来たら消えるので、同じ日が両方にはならない)
+    db.prepare(`SELECT page_date, drinking_status, drinking_note FROM (
+      SELECT page_date, drinking_status, drinking_note FROM morning_pages WHERE drinking_status IS NOT NULL
+      UNION ALL SELECT page_date, status, note FROM morning_drinking_days) WHERE ${scope} ORDER BY page_date`).bind(period.anchor),
   ];
   if (withMonth) {
     statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS}, yesterday, plan, notes, extracted FROM morning_pages

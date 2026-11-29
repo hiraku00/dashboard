@@ -87,7 +87,7 @@ export function DailyReportApp({ model, initialTab }: { model: DailyReportModel;
 function Hero({ model }: { model: DailyReportModel }) {
   return (
     <section className="asset-hero dr-hero">
-      <div className="hero-grid">
+      <div className={`hero-grid${model.day?.outfit ? " has-outfit" : ""}`}>
         <div>
           <div className="dr-hero-figures">
             {model.hero.figures.map((figure) => (
@@ -98,7 +98,6 @@ function Hero({ model }: { model: DailyReportModel }) {
             ))}
           </div>
           {model.hero.caption ? <p>{model.hero.caption}</p> : null}
-          {model.day?.outfit ? <OutfitTable outfit={model.day.outfit} className="dr-hero-outfit" /> : null}
           {model.day?.report?.parseStatus === "partial" ? <p>一部を解析できなかった行があります(原本タブで確認)</p> : null}
           {model.day?.report?.parseStatus === "failed" ? <p>この日報は解析できませんでした(原本タブで確認)</p> : null}
         </div>
@@ -109,6 +108,11 @@ function Hero({ model }: { model: DailyReportModel }) {
             {item.sub ? <span className="hero-metric-sub">{item.sub}</span> : null}
           </div>
         ))}
+        {model.day?.outfit ? (
+          <div className="hero-metric dr-hero-outfit-col">
+            <OutfitTable outfit={model.day.outfit} className="dr-hero-outfit" />
+          </div>
+        ) : null}
       </div>
     </section>
   );

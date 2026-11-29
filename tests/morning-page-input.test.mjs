@@ -92,3 +92,26 @@ describe("習慣と飲酒", () => {
     expect(canonicalContent({ ...a, drinking: { status: "no", note: "" } })).not.toBe(canonicalContent(a));
   });
 });
+
+describe("pageWritten: false (飲酒だけの日)", () => {
+  test("accepts a date with only a drinking record", () => {
+    const result = normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking: { status: "yes", note: " 明け方まで\n飲んだ " } });
+    expect(result).toEqual({ ok: true, drinkingOnly: { date: "2026-08-11", drinking: { status: "yes", note: "明け方まで 飲んだ" } } });
+  });
+
+  test("ignores the page fields, and needs a valid drinking", () => {
+    expect(normalizeMorningPage({ ...GOOD, pageWritten: false, drinking: { status: "no" } })).toEqual({ ok: true, drinkingOnly: { date: GOOD.date, drinking: { status: "no", note: "" } } });
+    for (const drinking of [undefined, null, { status: "maybe" }, { status: "no", note: "あ".repeat(401) }]) {
+      expect(normalizeMorningPage({ date: "2026-08-11", pageWritten: false, drinking }).ok).toBe(false);
+    }
+    expect(normalizeMorningPage({ date: "2026-08-22", pageWritten: false, drinking: { status: "yes" } }).ok).toBe(true);
+    expect(normalizeMorningPage({ date: "2026-02-30", pageWritten: false, drinking: { status: "yes" } }).ok).toBe(false);
+  });
+
+  test("pageWritten true or absent is the ordinary page, and anything else is refused", () => {
+    expect(normalizeMorningPage({ ...GOOD, pageWritten: true }).page?.date).toBe(GOOD.date);
+    expect(normalizeMorningPage(GOOD).page?.date).toBe(GOOD.date);
+    expect(normalizeMorningPage({ ...GOOD, pageWritten: "no" }).ok).toBe(false);
+  });
+});
+
