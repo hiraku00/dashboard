@@ -44,7 +44,13 @@ export type MorningPageInput = {
   drinking: DrinkingInput | null;
 };
 
-export type Normalized = { ok: true; page: MorningPageInput } | { ok: false; date: string; error: string };
+/** ページを書かなかった日の飲酒(pageWritten: false)。ページの行ではなく、その日の飲酒だけ */
+export type DrinkingOnlyInput = { date: string; drinking: DrinkingInput };
+
+export type Normalized =
+  | { ok: true; page: MorningPageInput; drinkingOnly?: undefined }
+  | { ok: true; drinkingOnly: DrinkingOnlyInput; page?: undefined }
+  | { ok: false; date: string; error: string };
 
 /** 実在する YYYY-MM-DD か(2026-02-30 のような日付は通さない) */
 export function isPageDate(value: unknown): value is string {
@@ -134,6 +140,14 @@ export function normalizeMorningPage(raw: unknown): Normalized {
   const date = typeof input.date === "string" ? input.date : "";
   const fail = (error: string): Normalized => ({ ok: false, date, error });
   if (!isPageDate(input.date)) return fail("dateはYYYY-MM-DDで指定してください。");
+
+  // ページを書かなかった日: 飲酒だけを受ける(時間・場所・服装・習慣などは読まない)
+  if (input.pageWritten !== undefined && typeof input.pageWritten !== "boolean") return fail("pageWrittenは真偽値で指定してください。");
+  if (input.pageWritten === false) {
+    const only = drinkingValue(input.drinking);
+    if (!only) return fail(`pageWrittenがfalseの日は、drinking({status: "yes"か"no", note})が必要です。noteは${MAX_DRINKING_NOTE_CHARS}文字までです。`);
+    return { ok: true, drinkingOnly: { date, drinking: only } };
+  }
 
   const startedAt = clock(input.startedAt);
   const endedAt = clock(input.endedAt);

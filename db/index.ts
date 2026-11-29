@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -419,6 +419,10 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   )`).run();
   await env.DB.prepare("ALTER TABLE morning_pages ADD COLUMN drinking_status TEXT").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE morning_pages ADD COLUMN drinking_note TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+  // Schema version 26: モーニングページを書かなかった日の飲酒(migrations/0027_morning_drinking_days.sql)。
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS morning_drinking_days (
+    page_date TEXT PRIMARY KEY, status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+  )`).run();
   // Schema version 15: 放送情報の自動入力で読めなかった理由(migrations/0019_openchat_autofill_error.sql)。
   await env.DB.prepare("ALTER TABLE openchat_note_meta ADD COLUMN autofill_error TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 10: 手で直した本文は同期で上書きしない(migrations/0014_openchat_body_edited.sql)。

@@ -420,7 +420,11 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
 .outfit-table th { background:rgba(60,60,67,.04); color:var(--muted); font-weight:700; text-align:center; }
 .outfit-table td { color:var(--ink); }
 .outfit-table .outfit-brand { color:var(--muted); }
-.dr-hero-outfit { margin-top:6px !important; }
+/* 日報の「服装」: 活動時間・直近28日の1日平均・ログなし・キャプチャの右に並べる5列目。幅が足りない画面では、ほかの列と同じ折り返し(下の @media)で次の行へ */
+.dr-hero-outfit-col { color:var(--ink); }
+.dr-hero-outfit { margin:0; }
+@media (min-width:901px) { .daily-report-workspace .dr-hero .hero-grid.has-outfit { grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto; } }
+@media (max-width:900px) { .daily-report-workspace .dr-hero .hero-grid>.dr-hero-outfit-col { grid-column:1/-1; } }
 
 /* 概要: 左に活動時間、右に配分(Manage Asset の asset-dashboard-grid と同じ 1.35fr : 1fr) */
 .dr-overview { display:grid; gap:16px; margin-bottom:16px; }

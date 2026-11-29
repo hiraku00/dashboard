@@ -111,6 +111,41 @@ describe("POST /api/morning-pages", () => {
     expect((await morningPageView({ range: "all", anchor: null }, "")).habits.length).toBeGreaterThan(0);
   });
 
+  test("a day without a page keeps only its drinking, and does not count as a written page", async () => {
+    const drink = (date: string, status: string, note = "") => ({ date, pageWritten: false, drinking: { status, note } });
+    const saved = await ingest({ pages: [page("2021-08-10"), drink("2021-08-11", "yes", "明け方まで飲んだ"), page("2021-08-12"), drink("2021-08-13", "no")] });
+    expect(saved.body).toMatchObject({ created: 4, errors: 0 });
+    // 同じ内容は skipped
+    expect((await ingest({ pages: [drink("2021-08-11", "yes", "明け方まで飲んだ")] })).body).toMatchObject({ skipped: 1 });
+
+    const view = await morningPageView({ range: "month", anchor: "2021-08" }, "");
+    expect(view.rows.map((row) => row.date)).toEqual(["2021-08-10", "2021-08-12"]);
+    expect(view.months.find((m) => m.month === "2021-08")?.pages).toBe(2);
+    expect(view.drinking).toEqual([{ date: "2021-08-11", status: "yes", note: "明け方まで飲んだ" }, { date: "2021-08-13", status: "no", note: "" }]);
+    const model = buildMorningModel(view, { range: "month", anchor: "2021-08" }, TODAY);
+    const day = model.calendar.days.find((d) => d.date === "2021-08-11")!;
+    expect(day.written).toBe(false);
+    expect(day.drinking).toMatchObject({ status: "yes" });
+    expect(model.habitStats.drinking).toMatchObject({ yes: 1, judged: 2 });
+    expect(model.habitStats.habits.find((h) => h.key === "morning_page")!.days["2021-08-11"]).toBe("none");
+    // 年次・全期間にも出る
+    expect((await morningPageView({ range: "year", anchor: "2021" }, "")).drinking).toHaveLength(2);
+    expect((await morningPageView({ range: "all", anchor: null }, "")).drinking.map((row) => row.date)).toEqual(expect.arrayContaining(["2021-08-11", "2021-08-13"]));
+
+    // 後からページが送られると通常の行になり、飲酒の値は保たれる(重複しない)
+    expect((await ingest({ pages: [page("2021-08-11")] })).body).toMatchObject({ created: 1 });
+    const after = await morningPageView({ range: "month", anchor: "2021-08" }, "");
+    expect(after.rows.map((row) => row.date)).toContain("2021-08-11");
+    expect(after.drinking.filter((row) => row.date === "2021-08-11")).toEqual([{ date: "2021-08-11", status: "yes", note: "明け方まで飲んだ" }]);
+    expect((await ingest({ pages: [page("2021-08-11")] })).body).toMatchObject({ skipped: 1 });
+
+    // ページのある日に pageWritten:false が来ても、行は壊さず飲酒だけ更新する
+    expect((await ingest({ pages: [drink("2021-08-10", "yes", "ワイン")] })).body).toMatchObject({ updated: 1 });
+    const row = await env.DB.prepare("SELECT minutes, place, drinking_status, drinking_note FROM morning_pages WHERE page_date = ?").bind("2021-08-10").first();
+    expect(row).toEqual({ minutes: 40, place: "自宅", drinking_status: "yes", drinking_note: "ワイン" });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM morning_drinking_days WHERE page_date = ?").bind("2021-08-10").first()).toEqual({ n: 0 });
+  });
+
   test("a bad page is that page's error only, and a duplicate date in one request is refused", async () => {
     const { response, body } = await ingest({ pages: [page("2023-07-01"), { ...page("2023-07-02"), minutes: 5000 }, page("2023-07-01")] });
     expect(response.status).toBe(200);

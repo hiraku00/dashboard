@@ -1,13 +1,14 @@
 /** モーニングページの D1 への書き込み(POST /api/morning-pages)。入力の検証は morning-page-input.ts の純関数に任せ、ここは保存だけを受け持つ。
  *
  *  先にまとめて既存の内容のハッシュを読み、変わっていないページは書かない(何度送り直してもよい)。
- *  書くのは変わった・新しいページだけを1回の DB.batch にまとめる(1回の呼び出しで50クエリまで、の無料枠に収まる件数。1ページは最大3文(本体・習慣の削除・習慣の挿入)なので、16ページずつの batch に分ける)。 */
+ *  書くのは変わった・新しいページだけを1回の DB.batch にまとめる(1回の呼び出しで50クエリまで、の無料枠に収まる件数。文の数が48を超えないよう、batch を分ける)。 */
 
 import { env } from "cloudflare:workers";
-import { canonicalContent, normalizeMorningPage, type MorningPageInput } from "./morning-page-input.ts";
+import { canonicalContent, normalizeMorningPage, type DrinkingOnlyInput, type MorningPageInput } from "./morning-page-input.ts";
 
-/** 1つの batch に入れるページ数(1ページ最大3文 × 16 = 48 ≤ 50) */
-const PAGES_PER_BATCH = 16;
+/** 1つの batch に入れる文の数(1回の呼び出しで50クエリまで)。1ページは最大4文(本体・習慣の削除・習慣の挿入・ページの無い日の飲酒の削除)なので、
+ *  1ページずつ見て、収まらなければ次の batch にする */
+const STATEMENTS_PER_BATCH = 48;
 
 export type MorningIngestResult = { date: string; status: "created" | "updated" | "skipped" | "error"; error?: string };
 
@@ -19,56 +20,93 @@ async function sha256Hex(text: string): Promise<string> {
 export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIngestResult[]> {
   const results: MorningIngestResult[] = [];
   const valid: MorningPageInput[] = [];
+  const drinkingOnly: DrinkingOnlyInput[] = [];
   const seen = new Set<string>();
   for (const raw of rawPages) {
     const normalized = normalizeMorningPage(raw);
     if (!normalized.ok) {
       results.push({ date: normalized.date, status: "error", error: normalized.error });
-    } else if (seen.has(normalized.page.date)) {
-      results.push({ date: normalized.page.date, status: "error", error: "同じdateが1リクエストに2回あります。" });
     } else {
-      seen.add(normalized.page.date);
-      valid.push(normalized.page);
+      const date = normalized.page ? normalized.page.date : normalized.drinkingOnly.date;
+      if (seen.has(date)) {
+        results.push({ date, status: "error", error: "同じdateが1リクエストに2回あります。" });
+      } else {
+        seen.add(date);
+        if (normalized.page) valid.push(normalized.page);
+        else drinkingOnly.push(normalized.drinkingOnly);
+      }
     }
   }
-  if (!valid.length) return results;
+  if (!valid.length && !drinkingOnly.length) return results;
 
   const stored = new Map<string, string>();
-  const placeholders = valid.map(() => "?").join(",");
-  const rows = (await env.DB.prepare(`SELECT page_date, content_hash FROM morning_pages WHERE page_date IN (${placeholders})`)
-    .bind(...valid.map((page) => page.date)).all<{ page_date: string; content_hash: string }>()).results ?? [];
-  for (const row of rows) stored.set(row.page_date, row.content_hash);
+  const storedDrinking = new Map<string, { status: string | null; note: string }>();
+  const allDates = [...valid.map((page) => page.date), ...drinkingOnly.map((entry) => entry.date)];
+  const placeholders = allDates.map(() => "?").join(",");
+  const rows = (await env.DB.prepare(`SELECT page_date, content_hash, drinking_status, drinking_note FROM morning_pages WHERE page_date IN (${placeholders})`)
+    .bind(...allDates).all<{ page_date: string; content_hash: string; drinking_status: string | null; drinking_note: string | null }>()).results ?? [];
+  for (const row of rows) {
+    stored.set(row.page_date, row.content_hash);
+    storedDrinking.set(row.page_date, { status: row.drinking_status, note: row.drinking_note ?? "" });
+  }
+  // ページの無い日の飲酒(書かれたページが後から来たら、その行へ移して消す)
+  const aloneRows = (await env.DB.prepare(`SELECT page_date, status, note FROM morning_drinking_days WHERE page_date IN (${placeholders})`)
+    .bind(...allDates).all<{ page_date: string; status: string; note: string }>()).results ?? [];
+  const alone = new Map(aloneRows.map((row) => [row.page_date, row]));
 
   const now = new Date().toISOString();
   const batches: { statements: D1PreparedStatement[]; written: MorningIngestResult[] }[] = [];
+  const nextBatch = (cost: number) => {
+    let batch = batches.at(-1);
+    if (!batch || batch.statements.length + cost > STATEMENTS_PER_BATCH) {
+      batch = { statements: [], written: [] };
+      batches.push(batch);
+    }
+    return batch;
+  };
   for (const page of valid) {
     const hash = await sha256Hex(canonicalContent(page));
     if (stored.get(page.date) === hash) {
       results.push({ date: page.date, status: "skipped" });
       continue;
     }
-    let batch = batches.at(-1);
-    if (!batch || batch.written.length >= PAGES_PER_BATCH) {
-      batch = { statements: [], written: [] };
-      batches.push(batch);
-    }
+    const batch = nextBatch(4);
+    // 飲酒が送られなかったページでも、その日だけ先に送られていた飲酒(または既存の値)は保つ
+    const keptDrinking = page.drinking ?? (alone.has(page.date) ? { status: alone.get(page.date)!.status, note: alone.get(page.date)!.note } : null);
     batch.statements.push(env.DB.prepare(`INSERT INTO morning_pages (page_date,started_at,ended_at,minutes,place,chars,outfit_top,outfit_top_brand,outfit_middle,outfit_middle_brand,outfit_bottom,outfit_bottom_brand,
         yesterday,plan,notes,extracted,drinking_status,drinking_note,content_hash,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(page_date) DO UPDATE SET started_at=excluded.started_at,ended_at=excluded.ended_at,minutes=excluded.minutes,place=excluded.place,chars=excluded.chars,
         outfit_top=excluded.outfit_top,outfit_top_brand=excluded.outfit_top_brand,outfit_middle=excluded.outfit_middle,
         outfit_middle_brand=excluded.outfit_middle_brand,outfit_bottom=excluded.outfit_bottom,outfit_bottom_brand=excluded.outfit_bottom_brand,
-        yesterday=excluded.yesterday,plan=excluded.plan,notes=excluded.notes,extracted=excluded.extracted,drinking_status=excluded.drinking_status,drinking_note=excluded.drinking_note,content_hash=excluded.content_hash,updated_at=excluded.updated_at`)
+        yesterday=excluded.yesterday,plan=excluded.plan,notes=excluded.notes,extracted=excluded.extracted,drinking_status=COALESCE(excluded.drinking_status,morning_pages.drinking_status),drinking_note=CASE WHEN excluded.drinking_status IS NULL THEN morning_pages.drinking_note ELSE excluded.drinking_note END,content_hash=excluded.content_hash,updated_at=excluded.updated_at`)
       .bind(page.date, page.startedAt, page.endedAt, page.minutes, page.place, page.chars, page.outfit.top.item, page.outfit.top.brand, page.outfit.middle.item, page.outfit.middle.brand,
         page.outfit.bottom.item, page.outfit.bottom.brand, JSON.stringify(page.yesterday), JSON.stringify(page.plan), JSON.stringify(page.notes),
-        page.extracted ? 1 : 0, page.drinking?.status ?? null, page.drinking?.note ?? "", hash, now, now));
+        page.extracted ? 1 : 0, keptDrinking?.status ?? null, keptDrinking?.note ?? "", hash, now, now));
     // 習慣は、そのページの分を消して入れ直す(キーが減った送り直しでも古い行が残らない)
     batch.statements.push(env.DB.prepare("DELETE FROM morning_page_habits WHERE page_date = ?").bind(page.date));
     if (page.habits.length) {
       batch.statements.push(env.DB.prepare(`INSERT INTO morning_page_habits (page_date,habit,total,streak) VALUES ${page.habits.map(() => "(?,?,?,?)").join(",")}`)
         .bind(...page.habits.flatMap((habit) => [page.date, habit.key, habit.total, habit.streak])));
     }
+    if (alone.has(page.date)) batch.statements.push(env.DB.prepare("DELETE FROM morning_drinking_days WHERE page_date = ?").bind(page.date));
     batch.written.push({ date: page.date, status: stored.has(page.date) ? "updated" : "created" });
+  }
+  for (const { date, drinking } of drinkingOnly) {
+    const current = stored.has(date) ? storedDrinking.get(date) : alone.get(date);
+    if (current && current.status === drinking.status && current.note === drinking.note) {
+      results.push({ date, status: "skipped" });
+      continue;
+    }
+    const batch = nextBatch(1);
+    if (stored.has(date)) {
+      // その日のページがある: 行は壊さず、飲酒の2列だけ更新する(content_hash は変えない)
+      batch.statements.push(env.DB.prepare("UPDATE morning_pages SET drinking_status = ?, drinking_note = ?, updated_at = ? WHERE page_date = ?").bind(drinking.status, drinking.note, now, date));
+    } else {
+      batch.statements.push(env.DB.prepare(`INSERT INTO morning_drinking_days (page_date,status,note,updated_at) VALUES (?,?,?,?)
+        ON CONFLICT(page_date) DO UPDATE SET status=excluded.status,note=excluded.note,updated_at=excluded.updated_at`).bind(date, drinking.status, drinking.note, now));
+    }
+    batch.written.push({ date, status: stored.has(date) || alone.has(date) ? "updated" : "created" });
   }
   for (const { statements, written } of batches) {
     try {
