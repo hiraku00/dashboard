@@ -63,6 +63,21 @@ function habitRangeSql(range: MorningRange): string {
     ORDER BY page_date`;
 }
 
+/** 飲酒の行(自動の行の後に、同じ日の手動の行が来る並び)を、日付ごとにまとめる。手動があればそれが判定で、置き換えた自動の判定は auto に残す */
+export function drinkingRowsOf(rows: Row[]): DrinkingRow[] {
+  const byDate = new Map<string, DrinkingRow>();
+  for (const row of rows) {
+    const status = row.drinking_status;
+    if (status !== "yes" && status !== "no") continue;
+    const date = String(row.page_date);
+    const value: { status: "yes" | "no"; note: string } = { status: status === "yes" ? "yes" : "no", note: String(row.drinking_note ?? "") };
+    const current = byDate.get(date);
+    if (Number(row.manual) === 1) byDate.set(date, { date, ...value, manual: true, auto: current && !current.manual ? { status: current.status, note: current.note } : null });
+    else if (!current) byDate.set(date, { date, ...value });
+  }
+  return [...byDate.values()];
+}
+
 /** period: 月次は開く月(null なら最新の月)、年次は年(null なら最新の年)、全期間は anchor なし。月次だけページの行を読む */
 export async function morningPageView(period: { range: MorningRange; anchor: string | null }, q: string): Promise<MorningPageView> {
   await ensureSchema({ seed: false });
@@ -88,10 +103,12 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     db.prepare(`SELECT COUNT(*) AS days FROM morning_pages WHERE (outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AND ${scope}`).bind(period.anchor),
     // 習慣(累計の行と、判定できた飲酒日)
     (period.range === "all" ? db.prepare(habitRangeSql("all")) : db.prepare(habitRangeSql(period.range)).bind(period.anchor)),
-    // ページの無い日の飲酒も含める(morning_drinking_days は、ページが来たら消えるので、同じ日が両方にはならない)
-    db.prepare(`SELECT page_date, drinking_status, drinking_note FROM (
-      SELECT page_date, drinking_status, drinking_note FROM morning_pages WHERE drinking_status IS NOT NULL
-      UNION ALL SELECT page_date, status, note FROM morning_drinking_days) WHERE ${scope} ORDER BY page_date`).bind(period.anchor),
+    // ページの無い日の飲酒も含める(morning_drinking_days は、ページが来たら消えるので、同じ日が両方にはならない)。
+    // 手で直した値(morning_drinking_manual)も読み、同じ日の自動の判定を置き換える(下で日付ごとにまとめる)
+    db.prepare(`SELECT page_date, drinking_status, drinking_note, manual FROM (
+      SELECT page_date, drinking_status, drinking_note, 0 AS manual FROM morning_pages WHERE drinking_status IS NOT NULL
+      UNION ALL SELECT page_date, status, note, 0 FROM morning_drinking_days
+      UNION ALL SELECT page_date, status, note, 1 FROM morning_drinking_manual) WHERE ${scope} ORDER BY page_date, manual`).bind(period.anchor),
   ];
   if (withMonth) {
     statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS}, yesterday, plan, notes, extracted FROM morning_pages
@@ -173,8 +190,7 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
       const habit = HABIT_KEYS.find((key): key is HabitKey => key === row.habit);
       return habit ? [{ date: String(row.page_date), habit, total: Number(row.total), streak: toNumber(row.streak) }] : [];
     }),
-    drinking: (drinkingRows.results ?? []).flatMap((row): DrinkingRow[] =>
-      row.drinking_status === "yes" || row.drinking_status === "no" ? [{ date: String(row.page_date), status: row.drinking_status, note: String(row.drinking_note ?? "") }] : []),
+    drinking: drinkingRowsOf(drinkingRows.results ?? []),
     month: withMonth ? requestedMonth ?? months.at(-1)?.month ?? null : null,
     rows,
     reflections: (reflectionRows?.results ?? []).map((row) => ({ reportDate: String(row.report_date), markdown: String(row.reflection ?? "") })),

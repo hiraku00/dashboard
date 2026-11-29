@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildHabitStats, drinkingState, habitCellState, monthlyOnCounts, yearCalendarLayout } from "../app/lib/morning-habits.ts";
+import { buildHabitStats, drinkingState, habitCellState, monthlyOnCounts, withManualDrinking, yearCalendarLayout } from "../app/lib/morning-habits.ts";
 
 const h = (date, habit, total) => ({ date, habit, total, streak: null });
 const PERIOD = { from: "2026-11-01", to: "2026-11-30", today: "2026-11-27", firstDate: "2026-10-01" };
@@ -71,7 +71,7 @@ describe("buildHabitStats", () => {
     const result = buildHabitStats([], drinking, PERIOD).drinking;
     expect(result.yes).toBe(1);
     expect(result.judged).toBe(3);
-    expect(result.days["2026-11-01"]).toEqual({ status: "yes", note: "ビール2缶", page: "2026-11-02" });
+    expect(result.days["2026-11-01"]).toEqual({ status: "yes", note: "ビール2缶", page: "2026-11-02", manual: false, auto: { status: "yes", note: "ビール2缶" } });
   });
 });
 
@@ -80,7 +80,7 @@ describe("飲酒のカレンダー", () => {
   const stats = buildHabitStats([], drinks, PERIOD);
 
   test("判定に使ったページは翌日の日付", () => {
-    expect(stats.drinking.days["2026-11-01"]).toEqual({ status: "yes", note: "ビール2缶", page: "2026-11-02" });
+    expect(stats.drinking.days["2026-11-01"]).toEqual({ status: "yes", note: "ビール2缶", page: "2026-11-02", manual: false, auto: { status: "yes", note: "ビール2缶" } });
   });
 
   test("状態は 飲んだ・飲んでいない・判定できない(範囲内)・範囲外(null)", () => {
@@ -118,5 +118,48 @@ describe("飲酒のカレンダー", () => {
     expect(counts).toHaveLength(12);
     expect(counts.find((entry) => entry.month === "2026-11").count).toBe(1);
     expect(counts.filter((entry) => entry.count).length).toBe(1);
+  });
+});
+
+describe("手で直した飲酒", () => {
+  const drinks = [
+    { date: "2026-11-01", status: "yes", note: "ビール2缶" },
+    { date: "2026-11-02", status: "no", note: "" },
+    // 手動で自動の判定を置き換えた日(auto はその自動の判定)、自動の判定が無く手動だけの日
+    { date: "2026-11-03", status: "no", note: "誤判定だった", manual: true, auto: { status: "yes", note: "ワインの話" } },
+    { date: "2026-11-04", status: "yes", note: "外食", manual: true, auto: null },
+  ];
+  const stats = buildHabitStats([], drinks, PERIOD);
+
+  test("手動の日は手動の値で数え、自動の判定は auto に残す。自動の判定が無い日も判定できた日に数える", () => {
+    expect(stats.drinking).toMatchObject({ yes: 2, judged: 4 });
+    expect(stats.drinking.days["2026-11-03"]).toEqual({ status: "no", note: "誤判定だった", page: "2026-11-04", manual: true, auto: { status: "yes", note: "ワインの話" } });
+    expect(stats.drinking.days["2026-11-04"]).toMatchObject({ manual: true, auto: null });
+    expect(drinkingState(stats, "2026-11-03")).toBe("off");
+    expect(drinkingState(stats, "2026-11-04")).toBe("on");
+  });
+
+  test("withManualDrinking: 判定できなかった日を手で決めると、判定できた日に数える", () => {
+    const next = withManualDrinking(stats, "2026-11-10", { status: "yes", note: "" });
+    expect(next.drinking).toMatchObject({ yes: 3, judged: 5 });
+    expect(next.drinking.days["2026-11-10"]).toMatchObject({ status: "yes", manual: true, auto: null });
+    expect(drinkingState(next, "2026-11-10")).toBe("on");
+    // 元の集計は変えない
+    expect(stats.drinking.judged).toBe(4);
+  });
+
+  test("withManualDrinking: 自動の判定のある日を手で直すと置き換え、取り消すと自動の判定に戻る", () => {
+    const fixed = withManualDrinking(stats, "2026-11-01", { status: "no", note: "勘違い" });
+    expect(fixed.drinking).toMatchObject({ yes: 1, judged: 4 });
+    expect(fixed.drinking.days["2026-11-01"]).toMatchObject({ status: "no", manual: true, auto: { status: "yes", note: "ビール2缶" } });
+    const back = withManualDrinking(fixed, "2026-11-01", null);
+    expect(back.drinking).toEqual(stats.drinking);
+  });
+
+  test("withManualDrinking: 自動の判定が無い日の手動を取り消すと、判定できない日に戻る", () => {
+    const back = withManualDrinking(stats, "2026-11-04", null);
+    expect(back.drinking.days["2026-11-04"]).toBeUndefined();
+    expect(back.drinking).toMatchObject({ yes: 1, judged: 3 });
+    expect(drinkingState(back, "2026-11-04")).toBe("unknown");
   });
 });

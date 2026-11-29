@@ -4,9 +4,9 @@
  *  書くのは変わった・新しいページだけを1回の DB.batch にまとめる(1回の呼び出しで50クエリまで、の無料枠に収まる件数。文の数が48を超えないよう、batch を分ける)。 */
 
 import { env } from "cloudflare:workers";
-import { canonicalContent, normalizeMorningPage, type DrinkingOnlyInput, type MorningPageInput } from "./morning-page-input.ts";
+import { canonicalContent, normalizeMorningPage, type DrinkingInput, type DrinkingOnlyInput, type MorningPageInput } from "./morning-page-input.ts";
 
-/** 1つの batch に入れる文の数(1回の呼び出しで50クエリまで)。1ページは最大4文(本体・習慣の削除・習慣の挿入・ページの無い日の飲酒の削除)なので、
+/** 1つの batch に入れる文の数(1回の呼び出しで50クエリまで)。1ページは最大5文(本体・習慣の削除・習慣の挿入・ページの無い日の飲酒の削除・手動の飲酒)なので、
  *  1ページずつ見て、収まらなければ次の batch にする */
 const STATEMENTS_PER_BATCH = 48;
 
@@ -15,6 +15,20 @@ export type MorningIngestResult = { date: string; status: "created" | "updated" 
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const upsertManual = (date: string, drinking: DrinkingInput, now: string) => env.DB.prepare(`INSERT INTO morning_drinking_manual (page_date,status,note,updated_at) VALUES (?,?,?,?)
+  ON CONFLICT(page_date) DO UPDATE SET status=excluded.status,note=excluded.note,updated_at=excluded.updated_at`).bind(date, drinking.status, drinking.note, now);
+
+/** 画面で手で直した飲酒を保存する(PUT /api/morning-pages/drinking/:date)。自動の判定の行は触らない */
+export async function saveManualDrinking(date: string, drinking: DrinkingInput) {
+  await env.DB.batch([upsertManual(date, drinking, new Date().toISOString())]);
+}
+
+/** 手で直した飲酒を消し、自動の判定に戻す(DELETE)。消した行があれば true */
+export async function deleteManualDrinking(date: string): Promise<boolean> {
+  const result = await env.DB.prepare("DELETE FROM morning_drinking_manual WHERE page_date = ?").bind(date).run();
+  return Boolean(result.meta.changes);
 }
 
 export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIngestResult[]> {
@@ -53,6 +67,14 @@ export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIn
   const aloneRows = (await env.DB.prepare(`SELECT page_date, status, note FROM morning_drinking_days WHERE page_date IN (${placeholders})`)
     .bind(...allDates).all<{ page_date: string; status: string; note: string }>()).results ?? [];
   const alone = new Map(aloneRows.map((row) => [row.page_date, row]));
+  // 手動の飲酒(同じ値の送り直しは書かない)
+  const manualRows = (await env.DB.prepare(`SELECT page_date, status, note FROM morning_drinking_manual WHERE page_date IN (${placeholders})`)
+    .bind(...allDates).all<{ page_date: string; status: string; note: string }>()).results ?? [];
+  const manual = new Map(manualRows.map((row) => [row.page_date, row]));
+  const manualChanged = (date: string, drinking: DrinkingInput | null) => {
+    const current = manual.get(date);
+    return Boolean(drinking) && !(current && current.status === drinking!.status && current.note === drinking!.note);
+  };
 
   const now = new Date().toISOString();
   const batches: { statements: D1PreparedStatement[]; written: MorningIngestResult[] }[] = [];
@@ -66,11 +88,19 @@ export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIn
   };
   for (const page of valid) {
     const hash = await sha256Hex(canonicalContent(page));
+    const writeManual = manualChanged(page.date, page.manualDrinking);
     if (stored.get(page.date) === hash) {
-      results.push({ date: page.date, status: "skipped" });
+      // ページの内容は同じ。手動の飲酒だけが変わっていれば、それだけ書く
+      if (!writeManual) {
+        results.push({ date: page.date, status: "skipped" });
+        continue;
+      }
+      const only = nextBatch(1);
+      only.statements.push(upsertManual(page.date, page.manualDrinking!, now));
+      only.written.push({ date: page.date, status: "updated" });
       continue;
     }
-    const batch = nextBatch(4);
+    const batch = nextBatch(5);
     // 飲酒が送られなかったページでも、その日だけ先に送られていた飲酒(または既存の値)は保つ
     const keptDrinking = page.drinking ?? (alone.has(page.date) ? { status: alone.get(page.date)!.status, note: alone.get(page.date)!.note } : null);
     batch.statements.push(env.DB.prepare(`INSERT INTO morning_pages (page_date,started_at,ended_at,minutes,place,chars,outfit_top,outfit_top_brand,outfit_middle,outfit_middle_brand,outfit_bottom,outfit_bottom_brand,
@@ -90,9 +120,21 @@ export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIn
         .bind(...page.habits.flatMap((habit) => [page.date, habit.key, habit.total, habit.streak])));
     }
     if (alone.has(page.date)) batch.statements.push(env.DB.prepare("DELETE FROM morning_drinking_days WHERE page_date = ?").bind(page.date));
+    if (writeManual) batch.statements.push(upsertManual(page.date, page.manualDrinking!, now));
     batch.written.push({ date: page.date, status: stored.has(page.date) ? "updated" : "created" });
   }
-  for (const { date, drinking } of drinkingOnly) {
+  for (const { date, drinking, manual: isManual } of drinkingOnly) {
+    if (isManual) {
+      // 手で直した値は、ページの有無にかかわらず手動のテーブルへ(自動の値は書かない)
+      if (!manualChanged(date, drinking)) {
+        results.push({ date, status: "skipped" });
+        continue;
+      }
+      const batch = nextBatch(1);
+      batch.statements.push(upsertManual(date, drinking, now));
+      batch.written.push({ date, status: manual.has(date) ? "updated" : "created" });
+      continue;
+    }
     const current = stored.has(date) ? storedDrinking.get(date) : alone.get(date);
     if (current && current.status === drinking.status && current.note === drinking.note) {
       results.push({ date, status: "skipped" });

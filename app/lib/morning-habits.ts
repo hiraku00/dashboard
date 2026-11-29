@@ -4,7 +4,8 @@
  *    直前のページが無い期間(いちばん古い期間)は、期間内の最初のページから数える。次のページが無い(最新の)期間は、期間内の最後のページまで。
  *  - 日ごとのやった日: ページ D と D+1 の累計の差が1以上なら D 日にやった。D+1 のページが無い日・最新日は「判定できない」で、やっていない日に数えない。
  *    ただし morning_page だけは、そのページ自体の日付で数える(ページがある日 = やった日、ページが無い過去の日 = やっていない日)。
- *  - 飲酒: status が入っている日が「判定できた日」、そのうち yes が飲んだ日。 */
+ *  - 飲酒: status が入っている日が「判定できた日」、そのうち yes が飲んだ日。画面で手で直した日(manual)は、自動の判定の代わりにその値を使う
+ *    (ページの無い日・翌朝のページが無くて判定できなかった日も、手で決めれば「判定できた日」に数える)。 */
 
 import { addDays, daysBetween, weekdayIndex } from "./daily-report-summary.ts";
 import { HABIT_KEYS, type HabitKey } from "./morning-page-input.ts";
@@ -21,8 +22,9 @@ export const HABIT_LABELS: Record<HabitKey, string> = {
 
 /** D1 の morning_page_habits の1行 */
 export type HabitRow = { date: string; habit: HabitKey; total: number; streak: number | null };
-/** 飲酒を判定できた日(drinking_status が入っているページ)。date はその日の飲酒を指す */
-export type DrinkingRow = { date: string; status: "yes" | "no"; note: string };
+/** 飲酒を判定できた日(drinking_status が入っているページ)。date はその日の飲酒を指す。
+ *  manual: true は手で直した値(status・note がそれ)。auto はそのとき置き換えられた自動の判定(無ければ null)。manual の無い行は自動の判定 */
+export type DrinkingRow = { date: string; status: "yes" | "no"; note: string; manual?: boolean; auto?: { status: "yes" | "no"; note: string } | null };
 
 /** done: やった日、none: やっていない日、unknown: 判定できない日(D+1 のページが無い) */
 export type HabitDayState = "done" | "none" | "unknown";
@@ -42,8 +44,9 @@ export type HabitStat = {
   days: Record<string, HabitDayState>;
 };
 
-/** 飲酒の日ごとの判定。page はその判定に使ったページの日付(判定は翌朝のページ D+1 の記述から) */
-export type DrinkingDay = { status: "yes" | "no"; note: string; page: string };
+/** 飲酒の日ごとの判定。page は自動の判定に使ったページの日付(判定は翌朝のページ D+1 の記述から)。
+ *  manual は手で直した値かどうか。auto は手で直す前の自動の判定(手で直していない日は、その日自身の判定。自動の判定が無い日は null) */
+export type DrinkingDay = { status: "yes" | "no"; note: string; page: string; manual: boolean; auto: { status: "yes" | "no"; note: string } | null };
 export type DrinkingStat = { yes: number; judged: number; days: Record<string, DrinkingDay> };
 
 /** coverage: 記録のある範囲(最初のページの日〜今日)。この範囲で飲酒が判定できていない日が「判定できない」 */
@@ -125,9 +128,24 @@ export function buildHabitStats(rows: HabitRow[], drinks: DrinkingRow[], period:
     if (drink.date < from || drink.date > to) continue;
     drinking.judged += 1;
     if (drink.status === "yes") drinking.yes += 1;
-    drinking.days[drink.date] = { status: drink.status, note: drink.note, page: addDays(drink.date, 1) };
+    const manual = drink.manual === true;
+    drinking.days[drink.date] = { status: drink.status, note: drink.note, page: addDays(drink.date, 1), manual, auto: manual ? drink.auto ?? null : { status: drink.status, note: drink.note } };
   }
   return { habits, drinking, hasData: rows.some((row) => row.date >= from && row.date <= to) || drinking.judged > 0, coverage: { from: period.firstDate, to: period.today } };
+}
+
+/** 画面で飲酒日を手で直した(manual: 手で決めた値、null なら手動を消して自動の判定に戻す)あとの集計。サーバーを読み直さずに画面を更新する。
+ *  date は期間の中の日(集計の対象)であること */
+export function withManualDrinking(stats: HabitStats, date: string, manual: { status: "yes" | "no"; note: string } | null): HabitStats {
+  const existing = stats.drinking.days[date];
+  const days = { ...stats.drinking.days };
+  const auto = existing ? (existing.manual ? existing.auto : { status: existing.status, note: existing.note }) : null;
+  if (manual) days[date] = { ...manual, page: addDays(date, 1), manual: true, auto };
+  else if (auto) days[date] = { ...auto, page: addDays(date, 1), manual: false, auto };
+  else delete days[date];
+  const entries = Object.values(days);
+  const judged = entries.length;
+  return { ...stats, drinking: { yes: entries.filter((day) => day.status === "yes").length, judged, days }, hasData: stats.hasData || judged > 0 };
 }
 
 /** 年のカレンダーの1マスの状態: on(やった・飲んだ)、off(やっていない・飲んでいない)、unknown(判定できない)、null(記録の範囲の外) */
