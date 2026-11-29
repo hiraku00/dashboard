@@ -6,7 +6,7 @@ import { ingestMorningPages } from "@/app/lib/morning-page-store";
 import { route } from "@/app/lib/route";
 
 /** auto-daily-report の morning_pages.py からの、モーニングページ(1ページ1件)の取り込み。
- *  本文は { pages: [{ date: "YYYY-MM-DD", startedAt, endedAt, minutes, place, chars, yesterday[], plan[], notes[], extracted }] }。
+ *  本文は { pages: [{ date: "YYYY-MM-DD", startedAt, endedAt, minutes, place, chars, yesterday[], plan[], notes[], extracted, outfit?, habits?: [{ key, total, streak }], drinking?: { status: "yes"|"no", note } }] }。
  *  同じ内容の再送は skipped で、何も書かない。1件の失敗はその件の error にして、全体は200で返す。Service Token からだけ受け付ける。 */
 export const POST = route(async (request: Request) => {
   const denied = await requireServiceToken(request, env as unknown as Record<string, unknown>);

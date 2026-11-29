@@ -6,7 +6,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PortalHeader } from "./portal-nav";
 import { MORNING_RANGES, MORNING_TABS, type CalendarDay, type MorningDay, type MorningPageModel, type MorningRange, type MorningTab, type OutfitItemCount, type TrendPoint } from "./lib/morning-page-model";
 import { OUTFIT_LAYERS, type OutfitLayer } from "./lib/outfit";
+import { drinkingState, habitCellState, monthlyOnCounts, yearCalendarLayout, type CellState, type HabitStats } from "./lib/morning-habits";
+import type { HabitKey } from "./lib/morning-page-input";
 import { PLACE_GROUPS, classifyPlace, placeGroupLabel, type PlaceGroup } from "./lib/morning-page-places";
+import { weekdayLabel } from "./lib/daily-report-summary";
 import { OutfitTable } from "./outfit-table";
 
 /** /morning-page のワークスペース(docs/morning-page-design.md)。日報の画面と同じ作法で、
@@ -106,6 +109,7 @@ export function MorningPageApp({ model, initialTab }: { model: MorningPageModel;
           <div hidden={tab !== "content"}><ContentTab model={model} focus={focus} active={tab === "content"} hasPages={hasPages} empty={empty} /></div>
           <div hidden={tab !== "place"}>{hasPages ? <PlaceTab model={model} /> : empty}</div>
           <div hidden={tab !== "outfit"}>{hasPages ? <OutfitTab model={model} onOpenDay={openDay} /> : empty}</div>
+          <div hidden={tab !== "habits"}>{hasPages ? <HabitsTab model={model} /> : empty}</div>
         </>
       )}
     </main>
@@ -294,10 +298,17 @@ function SummaryTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: 
 /** 月次: 月曜始まりのカレンダー。色は書いた場所、数字は所要時間。押すと内容タブのその日へ */
 function MonthCalendar({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (date: string) => void }) {
   const { calendar } = model;
+  const [showDrinking, setShowDrinking] = useState(true);
   const usedGroups = PLACE_GROUPS.map((entry) => entry.group).filter((group) => calendar.days.some((day) => day.group === group));
-  const label = (day: CalendarDay) => (day.written ? `${shortDate(day.date)} ${minutesText(day.minutes)}${day.chars !== null ? `・${day.chars.toLocaleString("ja-JP")}字` : ""}${day.place ? `・${day.place}` : ""}` : `${shortDate(day.date)} 書かなかった日`);
+  const drinkText = (day: CalendarDay) => (showDrinking && day.drinking ? `・${day.drinking.status === "yes" ? `飲んだ${day.drinking.note ? `(${day.drinking.note})` : ""}` : "飲んでいない"}・判定に使ったページ ${shortDate(day.drinking.page)}` : "");
+  const label = (day: CalendarDay) => (day.written ? `${shortDate(day.date)} ${minutesText(day.minutes)}${day.chars !== null ? `・${day.chars.toLocaleString("ja-JP")}字` : ""}${day.place ? `・${day.place}` : ""}` : `${shortDate(day.date)} 書かなかった日`) + drinkText(day);
+  const mark = (day: CalendarDay) => (showDrinking && day.drinking?.status === "yes" ? <em className="mp-drink-mark" aria-hidden="true">◆</em> : null);
   return (
-    <Panel title="日ごと" sub="色は書いた場所、数字は書いていた時間。日を押すと、その日の内容を開きます">
+    <Panel
+      title="日ごと"
+      sub="色は書いた場所、数字は書いていた時間。日を押すと、その日の内容を開きます"
+      actions={<label className="mp-toggle"><input type="checkbox" checked={showDrinking} onChange={(event) => setShowDrinking(event.target.checked)} />飲酒を重ねる</label>}
+    >
       <div className="mp-calendar">
         <div className="mp-cal-row mp-cal-weekdays" aria-hidden="true">{["月", "火", "水", "木", "金", "土", "日"].map((name) => <span key={name}>{name}</span>)}</div>
         <div className="mp-cal-grid" role="group" aria-label={`${model.label}の日ごと`}>
@@ -306,14 +317,16 @@ function MonthCalendar({ model, onOpenDay }: { model: MorningPageModel; onOpenDa
             <button key={day.date} type="button" className={`mp-cal-day is-written${groupClass(day.group)}`} title={label(day)} aria-label={label(day)} onClick={() => onOpenDay(day.date)}>
               <b>{day.day}</b>
               {day.minutes === null ? <span>—</span> : <><span className="mp-cal-long">{minutesText(day.minutes)}</span><span className="mp-cal-short">{day.minutes}分</span></>}
+              {mark(day)}
               <i />
             </button>
           ) : (
-            <span key={day.date} className={`mp-cal-day ${day.future ? "is-future" : "is-off"}`} title={day.future ? undefined : label(day)}><b>{day.day}</b></span>
+            <span key={day.date} className={`mp-cal-day ${day.future ? "is-future" : "is-off"}`} title={day.future ? undefined : label(day)}><b>{day.day}</b>{mark(day)}</span>
           )))}
         </div>
       </div>
       <PlaceLegend groups={usedGroups} />
+      {showDrinking ? <p className="mp-cal-note"><em className="mp-drink-mark" aria-hidden="true">◆</em> 飲んだ日(翌朝のページの記述から判定)</p> : null}
     </Panel>
   );
 }
@@ -652,5 +665,191 @@ function OutfitTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (
         ) : <p className="dr-empty">ブランドを書いた服はありません。</p>}
       </Panel>
     </div>
+  );
+}
+
+/* ───────── 習慣 ───────── */
+
+const percent = (rate: number | null) => (rate === null ? "—" : `${Math.round(rate * 100)}%`);
+const DAY_MARK = { done: "○", none: "–", unknown: "" } as const;
+const DAY_NAME = { done: "やった", none: "やっていない", unknown: "判定できない(翌日のページが無い)" } as const;
+
+/** 習慣: 期間ごとの回数・実施率・累計、月次は日ごとの ○/–(判定できない日は空欄)、飲酒は「飲酒 N日 / 判定できた M日」 */
+function HabitsTab({ model }: { model: MorningPageModel }) {
+  const { habitStats: stats } = model;
+  if (!stats.hasData) {
+    return (
+      <div className="dr-stack">
+        <section className="asset-panel dr-panel"><p className="dr-empty">{PERIOD_NOUN[model.range]}に習慣の記録はありません。auto-daily-report の morning_pages.py が送ると表示されます。</p></section>
+      </div>
+    );
+  }
+  const { drinking } = stats;
+  const monthDays = model.calendar.days;
+  const drinkLabel = (date: string) => {
+    const entry = drinking.days[date];
+    return entry ? `${shortDate(date)} ${entry.status === "yes" ? "飲んだ" : "飲んでいない"}${entry.note ? `(${entry.note})` : ""}` : `${shortDate(date)} 判定できない`;
+  };
+  return (
+    <div className="dr-stack">
+      <Panel title="習慣" sub="回数は累計の増え分。実施率は、やった日÷判定できた日(翌日のページが無い日は判定できないので、数えません)">
+        <div className="dr-table-scroll">
+          <table className="asset-table mp-outfit-table">
+            <thead><tr><th scope="col">習慣</th><th scope="col" className="is-num">回数</th><th scope="col" className="is-num">実施率</th><th scope="col" className="is-num">累計</th></tr></thead>
+            <tbody>
+              {stats.habits.map((habit) => (
+                <tr key={habit.key}>
+                  <th scope="row">{habit.label}</th>
+                  <td className="is-num">{habit.count.toLocaleString("ja-JP")}回</td>
+                  <td className="is-num" title={habit.judgedDays ? `${habit.doneDays}日 / 判定できた${habit.judgedDays}日` : undefined}>{percent(habit.rate)}</td>
+                  <td className="is-num">{habit.total === null ? "—" : `${habit.total.toLocaleString("ja-JP")}日目`}</td>
+                </tr>
+              ))}
+              <tr className="is-new-day">
+                <th scope="row">飲酒</th>
+                <td className="is-num" colSpan={3}>{drinking.yes}日 / 判定できた{drinking.judged}日{drinking.judged ? `(${percent(drinking.yes / drinking.judged)})` : ""}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      {model.range === "year" && model.anchor ? <YearCalendars years={[model.anchor]} stats={stats} /> : null}
+      {model.range === "all" ? <YearCalendars years={calendarYears(stats)} stats={stats} /> : null}
+      {model.range === "all" ? <DrinkingList stats={stats} /> : null}
+      {model.range === "month" ? (
+        <Panel title="日ごと" sub="○ やった、– やっていない、空欄 判定できない。飲酒は ○ が飲んだ日">
+          <div className="dr-table-scroll">
+            <table className="asset-table mp-habit-grid">
+              <thead>
+                <tr><th scope="col">習慣</th>{monthDays.map((day) => <th key={day.date} scope="col" className="is-num">{day.day}</th>)}</tr>
+              </thead>
+              <tbody>
+                {stats.habits.map((habit) => (
+                  <tr key={habit.key}>
+                    <th scope="row">{habit.label}</th>
+                    {monthDays.map((day) => {
+                      const state = habit.days[day.date];
+                      return <td key={day.date} className={`is-num${state ? ` is-${state}` : ""}`} title={state ? `${shortDate(day.date)} ${DAY_NAME[state]}` : undefined}>{state ? DAY_MARK[state] : ""}</td>;
+                    })}
+                  </tr>
+                ))}
+                <tr className="is-new-day">
+                  <th scope="row">飲酒</th>
+                  {monthDays.map((day) => {
+                    const entry = drinking.days[day.date];
+                    return <td key={day.date} className={`is-num${entry ? (entry.status === "yes" ? " is-drink" : " is-none") : ""}`} title={drinkLabel(day.date)}>{entry ? (entry.status === "yes" ? "○" : "–") : ""}</td>;
+                  })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      ) : null}
+    </div>
+  );
+}
+
+const SERIES: { value: "drinking" | HabitKey; label: string }[] = [
+  { value: "drinking", label: "飲酒" },
+  { value: "workout", label: "筋トレ" },
+  { value: "reading", label: "読書" },
+  { value: "electric", label: "電気学習" },
+  { value: "english", label: "英語学習" },
+  { value: "github_push", label: "GitHub Push" },
+  { value: "news", label: "News検索" },
+  { value: "morning_page", label: "モーニングページ" },
+];
+
+/** 全期間: 記録のある最初の年から今日の年まで */
+function calendarYears(stats: HabitStats): string[] {
+  const last = Number(stats.coverage.to.slice(0, 4));
+  const first = Number((stats.coverage.from ?? stats.coverage.to).slice(0, 4));
+  return Array.from({ length: Math.max(1, last - first + 1) }, (_, index) => String(first + index));
+}
+
+const STATE_NAME: Record<CellState, string> = { on: "やった", off: "やっていない", unknown: "判定できない" };
+
+/** 年のカレンダー(縦が曜日、横が週)。色は3つ(やった・飲んだ=濃い色、やっていない=薄い灰色、判定できない=枠だけ)。マスを押すと、その月の月次へ。
+ *  年次は1年、全期間は年ごとに縦に並べる。表示する記録(飲酒・各習慣)は選べる */
+function YearCalendars({ years, stats }: { years: string[]; stats: HabitStats }) {
+  const [series, setSeries] = useState<"drinking" | HabitKey>("drinking");
+  const isDrinking = series === "drinking";
+  const seriesLabel = SERIES.find((entry) => entry.value === series)!.label;
+  const onWord = isDrinking ? "飲んだ" : "やった";
+  const habit = isDrinking ? null : stats.habits.find((entry) => entry.key === series)!;
+  const stateOf = (date: string): CellState | null => (isDrinking ? drinkingState(stats, date) : habitCellState(habit!.days[date]));
+  const name = (state: CellState) => (isDrinking ? (state === "on" ? "飲んだ" : state === "off" ? "飲んでいない" : "判定できない") : STATE_NAME[state]);
+  return (
+    <Panel title="年のカレンダー" sub={`${seriesLabel}。濃い色は${onWord}日、薄い灰色は違う日、枠だけは判定できない日(翌朝のページが無い)。マスを押すと、その月へ`}>
+      <Chips label="表示する記録" value={series} options={SERIES} onChange={setSeries} />
+      {years.map((year) => <YearCalendar key={year} year={year} stateOf={stateOf} describe={(date, state) => `${shortDate(date)} ${name(state)}${isDrinking && stats.drinking.days[date]?.note ? `(${stats.drinking.days[date].note})` : ""}`} drinking={isDrinking} />)}
+    </Panel>
+  );
+}
+
+function YearCalendar({ year, stateOf, describe, drinking }: { year: string; stateOf: (date: string) => CellState | null; describe: (date: string, state: CellState) => string; drinking: boolean }) {
+  const { columns, monthStarts } = yearCalendarLayout(year);
+  const counts = monthlyOnCounts(year, stateOf);
+  const total = counts.reduce((sum, entry) => sum + entry.count, 0);
+  const max = Math.max(1, ...counts.map((entry) => entry.count));
+  const style = { ["--cols" as string]: columns.length };
+  return (
+    <div className="mp-yc">
+      <p className="mp-yc-title"><b>{year}年</b> {total}日</p>
+      <div className="mp-yc-main">
+        <div className="mp-yc-scroll">
+          <div className="mp-yc-months" style={style} aria-hidden="true">
+            {monthStarts.map(({ month, column }) => <span key={month} style={{ gridColumn: column + 1 }}>{Number(month.slice(5, 7))}月</span>)}
+          </div>
+          <div className="mp-yc-body">
+            <div className="mp-yc-weekdays" aria-hidden="true">{["月", "", "水", "", "金", "", "日"].map((label, index) => <span key={index}>{label}</span>)}</div>
+            <div className={`mp-yc-grid${drinking ? "" : " is-habit"}`} style={style} role="group" aria-label={`${year}年のカレンダー`}>
+              {columns.flatMap((week, column) => week.map((date, row) => {
+                const state = date ? stateOf(date) : null;
+                if (!date) return <span key={`${column}-${row}`} className="mp-yc-cell is-void" aria-hidden="true" />;
+                if (!state) return <span key={date} className="mp-yc-cell is-out" aria-hidden="true" />;
+                const text = describe(date, state);
+                return <Link key={date} href={morningHref("month", date.slice(0, 7), "summary")} prefetch={false} className={`mp-yc-cell is-${state}`} title={text} aria-label={text} />;
+              }))}
+            </div>
+          </div>
+        </div>
+        <ol className="mp-yc-bars" aria-label="月ごとの日数">
+          {counts.map((entry) => (
+            <li key={entry.month}>
+              <span>{Number(entry.month.slice(5, 7))}月</span>
+              <i style={{ width: `${(entry.count / max) * 100}%` }} className={entry.count ? undefined : "is-zero"} />
+              <b>{entry.count}</b>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+/** 全期間: 飲酒日の一覧(新しい日が上)。日付を押すと、その日の内容を開く */
+function DrinkingList({ stats }: { stats: HabitStats }) {
+  const rows = Object.entries(stats.drinking.days).filter(([, day]) => day.status === "yes").sort(([a], [b]) => (a < b ? 1 : -1));
+  return (
+    <Panel title="飲酒日の一覧" sub={`${rows.length}日。新しい日から。日付を押すと、その日の内容を開きます`}>
+      {rows.length ? (
+        <div className="dr-table-scroll">
+          <table className="asset-table mp-outfit-table">
+            <thead><tr><th scope="col">日付</th><th scope="col">曜日</th><th scope="col">メモ</th><th scope="col">判定に使ったページ</th></tr></thead>
+            <tbody>
+              {rows.map(([date, day]) => (
+                <tr key={date}>
+                  <th scope="row"><Link href={morningHref("month", date.slice(0, 7), "content", dayId(date))} prefetch={false}>{`${date.slice(0, 4)}/${shortDate(date)}`}</Link></th>
+                  <td>{weekdayLabel(date)}</td>
+                  <td className="mp-wrap">{day.note || <span className="mp-faint">—</span>}</td>
+                  <td>{shortDate(day.page)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="dr-empty">飲酒日はありません。</p>}
+    </Panel>
   );
 }

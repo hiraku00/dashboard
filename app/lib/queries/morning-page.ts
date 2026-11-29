@@ -6,6 +6,8 @@ import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
 import { OUTFIT_COLUMNS, hasOutfit, outfitFromRow } from "@/app/lib/outfit";
+import type { DrinkingRow, HabitRow } from "@/app/lib/morning-habits";
+import { HABIT_KEYS, type HabitKey } from "@/app/lib/morning-page-input";
 import { concernsFromReflection, type MonthStat, type MorningPageRow, type MorningPageView, type MorningRange, type OutfitBrandCount, type OutfitItemCount, type SearchHit } from "@/app/lib/morning-page-model";
 
 export type { MorningPageView };
@@ -50,6 +52,17 @@ function periodScope(range: MorningRange): string {
   return "(?1 IS NULL OR 1)";
 }
 
+/** 習慣の行を読む範囲: 期間の始めの直前のページ〜期間の終わりの次のページ(?1 は期間の月・年。全期間は全部) */
+function habitRangeSql(range: MorningRange): string {
+  if (range === "all") return "SELECT page_date, habit, total, streak FROM morning_page_habits ORDER BY page_date";
+  const start = range === "month" ? `${OPEN_MONTH} || '-01'` : "COALESCE(?1, (SELECT MAX(substr(page_date,1,4)) FROM morning_pages)) || '-01-01'";
+  const end = `date(${start}, '${range === "month" ? "+1 month" : "+1 year"}')`;
+  return `SELECT page_date, habit, total, streak FROM morning_page_habits
+    WHERE page_date >= COALESCE((SELECT MAX(page_date) FROM morning_page_habits WHERE page_date < ${start}), ${start})
+      AND page_date <= COALESCE((SELECT MIN(page_date) FROM morning_page_habits WHERE page_date >= ${end}), '9999-12-31')
+    ORDER BY page_date`;
+}
+
 /** period: 月次は開く月(null なら最新の月)、年次は年(null なら最新の年)、全期間は anchor なし。月次だけページの行を読む */
 export async function morningPageView(period: { range: MorningRange; anchor: string | null }, q: string): Promise<MorningPageView> {
   await ensureSchema({ seed: false });
@@ -73,6 +86,9 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     db.prepare(`SELECT brand, COUNT(DISTINCT page_date) AS days, MAX(page_date) AS last FROM (${layers}) WHERE brand <> ''
       GROUP BY lower(brand) ORDER BY days DESC, last DESC`).bind(period.anchor),
     db.prepare(`SELECT COUNT(*) AS days FROM morning_pages WHERE (outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AND ${scope}`).bind(period.anchor),
+    // 習慣(累計の行と、判定できた飲酒日)
+    (period.range === "all" ? db.prepare(habitRangeSql("all")) : db.prepare(habitRangeSql(period.range)).bind(period.anchor)),
+    db.prepare(`SELECT page_date, drinking_status, drinking_note FROM morning_pages WHERE drinking_status IS NOT NULL AND ${scope} ORDER BY page_date`).bind(period.anchor),
   ];
   if (withMonth) {
     statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS}, yesterday, plan, notes, extracted FROM morning_pages
@@ -89,9 +105,9 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
       WHERE ${HAS_NOTES} AND ${NOTES_PART} LIKE ?1 ESCAPE '\\' ORDER BY report_date DESC LIMIT 60`).bind(pattern));
   }
   const results = await db.batch<Row>(statements);
-  const [monthRows, placeRows, spanRows, outfitItemRows, outfitBrandRows, outfitDayRows] = results;
-  const [pageRows, reflectionRows] = withMonth ? results.slice(6, 8) : [];
-  const [searchRows, searchReflectionRows] = term ? results.slice(withMonth ? 8 : 6) : [];
+  const [monthRows, placeRows, spanRows, outfitItemRows, outfitBrandRows, outfitDayRows, habitRows, drinkingRows] = results;
+  const [pageRows, reflectionRows] = withMonth ? results.slice(8, 10) : [];
+  const [searchRows, searchReflectionRows] = term ? results.slice(withMonth ? 10 : 8) : [];
 
   const months: MonthStat[] = (monthRows.results ?? []).map((row) => ({
     month: String(row.month),
@@ -150,6 +166,12 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     outfitDays: Number(outfitDayRows.results?.[0]?.days ?? 0),
     outfitBrands: (outfitBrandRows.results ?? []).map((row): OutfitBrandCount => ({ brand: String(row.brand ?? ""), days: Number(row.days), last: String(row.last) })),
     lastDate: span?.last ? String(span.last) : null,
+    habits: (habitRows.results ?? []).flatMap((row): HabitRow[] => {
+      const habit = HABIT_KEYS.find((key): key is HabitKey => key === row.habit);
+      return habit ? [{ date: String(row.page_date), habit, total: Number(row.total), streak: toNumber(row.streak) }] : [];
+    }),
+    drinking: (drinkingRows.results ?? []).flatMap((row): DrinkingRow[] =>
+      row.drinking_status === "yes" || row.drinking_status === "no" ? [{ date: String(row.page_date), status: row.drinking_status, note: String(row.drinking_note ?? "") }] : []),
     month: withMonth ? requestedMonth ?? months.at(-1)?.month ?? null : null,
     rows,
     reflections: (reflectionRows?.results ?? []).map((row) => ({ reportDate: String(row.report_date), markdown: String(row.reflection ?? "") })),

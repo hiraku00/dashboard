@@ -82,6 +82,35 @@ describe("POST /api/morning-pages", () => {
     expect((await morningPageView({ range: "all", anchor: null }, "")).outfitDays).toBe(2);
   });
 
+  test("stores habits and drinking, replaces them on resend, and reads the range around a period", async () => {
+    const habit = (key: string, total: number) => ({ key, total, streak: null });
+    await ingest({ pages: [
+      page("2022-10-31", { habits: [habit("reading", 10), habit("morning_page", 1)], drinking: { status: "yes", note: "ビール2缶" } }),
+      page("2022-11-01", { habits: [habit("reading", 11), habit("morning_page", 2)], drinking: { status: "no", note: "" } }),
+      page("2022-11-02", { habits: [habit("reading", 11), habit("morning_page", 3)] }),
+      page("2022-12-05", { habits: [habit("reading", 14)] }),
+    ] });
+    // 同じ内容は skipped、習慣のキーが減った送り直しは updated で古い行が残らない
+    expect((await ingest({ pages: [page("2022-11-02", { habits: [habit("reading", 11), habit("morning_page", 3)] })] })).body).toMatchObject({ skipped: 1 });
+    expect((await ingest({ pages: [page("2022-11-02", { habits: [habit("reading", 11)] })] })).body).toMatchObject({ updated: 1 });
+    const stored = await env.DB.prepare("SELECT habit FROM morning_page_habits WHERE page_date = ?").bind("2022-11-02").all();
+    expect(stored.results).toEqual([{ habit: "reading" }]);
+
+    // 月次は、直前のページ(10/31)から次のページ(12/05)までを読む
+    const view = await morningPageView({ range: "month", anchor: "2022-11" }, "");
+    expect(view.habits.filter((row) => row.habit === "reading").map((row) => row.date)).toEqual(["2022-10-31", "2022-11-01", "2022-11-02", "2022-12-05"]);
+    expect(view.drinking).toEqual([{ date: "2022-11-01", status: "no", note: "" }]);
+    const model = buildMorningModel(view, { range: "month", anchor: "2022-11" }, TODAY);
+    const reading = model.habitStats.habits.find((entry) => entry.key === "reading")!;
+    expect(reading.count).toBe(4);
+    expect(reading.days).toMatchObject({ "2022-11-01": "none", "2022-11-02": "unknown" });
+    expect(model.habitStats.drinking).toMatchObject({ yes: 0, judged: 1 });
+
+    // 年次・全期間も読める
+    expect((await morningPageView({ range: "year", anchor: "2022" }, "")).habits.length).toBeGreaterThan(0);
+    expect((await morningPageView({ range: "all", anchor: null }, "")).habits.length).toBeGreaterThan(0);
+  });
+
   test("a bad page is that page's error only, and a duplicate date in one request is refused", async () => {
     const { response, body } = await ingest({ pages: [page("2023-07-01"), { ...page("2023-07-02"), minutes: 5000 }, page("2023-07-01")] });
     expect(response.status).toBe(200);

@@ -1207,6 +1207,12 @@ button.mp-cal-day:hover,button.mp-cal-day:focus-visible { border-color:var(--blu
 .mp-brand { margin-left:6px; color:var(--muted); font-size:13px; }
 .mp-brand-cell { color:var(--muted); }
 .mp-faint { color:var(--faint); }
+.mp-habit-grid th,.mp-habit-grid td { white-space:nowrap; padding-left:6px; padding-right:6px; }
+.mp-habit-grid td { text-align:center; min-width:26px; }
+.mp-habit-grid td.is-done { color:#16804f; font-weight:700; }
+.mp-habit-grid td.is-none { color:var(--faint); }
+.mp-habit-grid td.is-drink { color:#b35c00; font-weight:700; }
+.mp-habit-grid tr.is-new-day>* { border-top:2px solid var(--line-strong); }
 
 /* 検索 */
 .mp-search { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 22px; }
@@ -1235,3 +1241,34 @@ button.mp-cal-day:hover,button.mp-cal-day:focus-visible { border-color:var(--blu
 .texttube-workspace .tt-channel-chip { display:inline-flex; align-items:center; gap:8px; max-width:100%; min-height:30px; border:1px solid rgba(10,132,255,.35); border-radius:999px; background:var(--blue-soft); padding:4px 12px; color:var(--blue-strong); font-size:13px; font-weight:600; cursor:pointer; }
 .texttube-workspace .tt-channel-chip:hover,.texttube-workspace .tt-channel-chip:focus-visible { border-color:var(--blue); background:#fff; }
 .texttube-workspace .tt-channel-chip-name { overflow:hidden; max-width:28em; text-overflow:ellipsis; white-space:nowrap; }
+
+/* 習慣タブの年のカレンダーと、月次カレンダーの飲酒の印。色は3つ(やった=濃い琥珀色、やっていない=薄い灰色、判定できない=枠だけ)。 */
+:root { --yc-on:#b45309; --yc-on-habit:#16804f; --yc-off:#dcdde2; --yc-frame:#a1a1a8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --yc-on:#f59e0b; --yc-on-habit:#34d399; --yc-off:#3a3b42; --yc-frame:#8e8e93; } }
+:root[data-theme="dark"] { --yc-on:#f59e0b; --yc-on-habit:#34d399; --yc-off:#3a3b42; --yc-frame:#8e8e93; }
+.mp-toggle { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:14px; cursor:pointer; }
+.mp-drink-mark { position:absolute; top:4px; right:6px; color:var(--yc-on); font-size:13px; font-style:normal; line-height:1; }
+.mp-cal-note { margin:8px 0 0; color:var(--muted); font-size:14px; }
+.mp-cal-note .mp-drink-mark { position:static; }
+.mp-wrap { white-space:normal !important; min-width:12em; }
+.mp-yc { margin-top:16px; }
+.mp-yc-title { margin:0 0 6px; font-size:15px; }
+.mp-yc-main { display:flex; align-items:flex-start; gap:24px; flex-wrap:wrap; }
+.mp-yc-scroll { max-width:100%; overflow-x:auto; padding-bottom:4px; }
+.mp-yc-months,.mp-yc-grid { display:grid; grid-template-columns:repeat(var(--cols),14px); gap:3px; }
+.mp-yc-months { margin-left:22px; margin-bottom:3px; color:var(--muted); font-size:12px; white-space:nowrap; }
+.mp-yc-body { display:flex; gap:4px; }
+.mp-yc-weekdays { display:grid; grid-template-rows:repeat(7,14px); gap:3px; width:18px; color:var(--muted); font-size:11px; line-height:14px; }
+.mp-yc-grid { grid-auto-flow:column; grid-template-rows:repeat(7,14px); }
+.mp-yc-cell { display:block; width:14px; height:14px; border-radius:3px; box-sizing:border-box; }
+.mp-yc-cell.is-void,.mp-yc-cell.is-out { background:transparent; }
+.mp-yc-cell.is-on { background:var(--yc-on); }
+.mp-yc-grid.is-habit .mp-yc-cell.is-on { background:var(--yc-on-habit); }
+.mp-yc-cell.is-off { background:var(--yc-off); }
+.mp-yc-cell.is-unknown { background:transparent; border:1px solid var(--yc-frame); }
+a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+.mp-yc-bars { list-style:none; margin:0; padding:0; display:grid; gap:2px; min-width:180px; font-size:12px; color:var(--muted); }
+.mp-yc-bars li { display:grid; grid-template-columns:32px 1fr 24px; align-items:center; gap:6px; }
+.mp-yc-bars i { display:block; height:8px; border-radius:2px; background:var(--yc-on); }
+.mp-yc-bars i.is-zero { width:1px !important; background:var(--yc-off); }
+.mp-yc-bars b { font-weight:500; font-variant-numeric:tabular-nums; text-align:right; }
