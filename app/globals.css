@@ -1392,5 +1392,20 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .ml-place-link { color:var(--blue-strong); font-weight:650; text-decoration:none; }
 .ml-place-link:hover { text-decoration:underline; }
 .ml-when-edit { display:grid; gap:10px; padding:12px; border-radius:12px; background:rgba(60,60,67,.035); }
+.ml-section input[type="text"],.ml-memo-edit input[type="text"] { min-height:42px; border:1px solid var(--line-strong); border-radius:10px; background:#fff; padding:6px 10px; color:var(--ink); font-size:16px; }
+.ml-examples { display:flex; flex-wrap:wrap; gap:6px; }
+.ml-examples button { min-height:30px; border:1px dashed var(--line-strong); border-radius:99px; background:transparent; padding:3px 11px; color:var(--blue-strong); font-size:12px; font-weight:650; }
+.ml-examples button:hover:not(:disabled) { background:var(--blue-soft); }
+.ml-memo-edit { display:grid; gap:8px; padding:12px; border-radius:12px; background:rgba(60,60,67,.035); }
+.ml-memo-edit .secondary-button { justify-self:start; margin:0; }
+.ml-questions { display:grid; gap:4px; margin:10px 0 0; padding:10px 12px; border:1px solid rgba(139,93,0,.35); border-radius:12px; background:rgba(255,196,0,.1); color:#6b4a00; font-size:13px; line-height:1.6; }
+.ml-questions ul { margin:0; padding-left:18px; }
+.ml-questions span { color:var(--muted); font-size:12px; }
+.ml-basis { font-size:13px; line-height:1.7; }
+.ml-basis h4 { margin:8px 0 2px; color:var(--muted); font-size:12px; }
+.ml-basis ul { margin:0; padding-left:18px; }
+.ml-basis p { margin:0; color:var(--muted); }
+.ml-eaten { color:var(--blue-strong)!important; }
+.ml-flag { color:var(--danger)!important; line-height:1.5; }
 /* iPhone の Safari は16px未満の入力欄を押すと拡大するので、記録まわりの入力は16pxにそろえる */
 @media (max-width:600px) { .ml-field input[type="text"],.ml-search input[type="search"],.ml-items input { font-size:16px; } }

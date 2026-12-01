@@ -1,6 +1,8 @@
 """栄養の計算(純粋な関数だけ)。Claude は「何が何グラム」までを答え、数値は成分表から、ここで掛け算して出す。
 
 キーと単位は app/lib/meal-nutrients.ts の NUTRIENTS と同じ(両方を変えること)。値は100gあたり(per100)か、その量あたり。
+油・砂糖・調味料は、Claude が材料として(食品番号と量を明示して)答える。以前の「材料の重さ × 割合で油を足す」やり方はやめた
+(料理による油の差を表せず、成分表の調合油の値とも食い違っていたため)。
 """
 from __future__ import annotations
 
@@ -10,16 +12,12 @@ NUTRIENT_KEYS = [
     "potassium", "calcium", "magnesium", "iron",
 ]
 
-# 調理で足す油の量(材料の重さに対する割合)。選んだ食品が「生」「ゆで」「めし」のような素の食品のときだけ使う。
-# 成分表の「素揚げ」「フライ」「いため」のように、油がもう入っている食品を選んだときは none にする(油の二重計上を防ぐ)。
-COOKING_OIL_RATIO = {"none": 0.0, "pan_fried": 0.04, "stir_fried": 0.05, "deep_fried": 0.12}
-
-# 足す油は調合油(サラダ油)。100gあたりのエネルギーと脂質だけを使う
-OIL_PER100 = {"kcal": 921.0, "fat": 100.0}
-OIL_LABEL = "調理油(推定)"
-
 # 食塩相当量(g) = ナトリウム(mg) × 2.54 ÷ 1000
 SALT_PER_SODIUM_MG = 2.54 / 1000
+
+COOKING = ["none", "stir_fry", "pan_fry", "deep_fry", "boil", "grill", "raw"]
+ROLES = ["main", "side", "oil", "sauce", "sugar", "seasoning", "drink"]
+BASES = ["recipe", "photo", "memo", "history", "label"]
 
 
 def empty() -> dict[str, float]:
@@ -83,39 +81,63 @@ def label_override(total: dict[str, float], label: dict | None) -> bool:
     return used
 
 
+def eaten_ratio(dish: dict) -> float:
+    """食べた割合(0〜1)。無い・範囲外は 1。"""
+    value = dish.get("eaten_ratio")
+    if isinstance(value, (int, float)) and 0 <= value <= 1:
+        return float(value)
+    return 1.0
+
+
+def _text(value, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
 def compute_dish(dish: dict, foods: dict[str, dict]) -> dict:
     """1つの料理(材料の並び)から、Portal の品目(items[])の形を作る。
 
+    材料の grams は「作った量」で、食べた量は eaten_ratio を掛けて出す(品目の grams・材料の grams は食べた量)。
     foods は {食品番号: {"name": 名前, "values": {キー: 100gあたり}}}。成分表に無い番号があれば UnknownFood。
     """
     missing = unknown_codes([dish], foods)
     if missing:
         raise UnknownFood(missing)
+    ratio = eaten_ratio(dish)
     total = empty()
     ingredients: list[dict] = []
     grams = 0.0
-    oil_grams = 0.0
     for ingredient in dish["ingredients"]:
-        amount = float(ingredient["grams"])
+        amount = float(ingredient["grams"]) * ratio
         food = foods[str(ingredient["food_code"]).strip()]
         add(total, scale(food["values"], amount))
         grams += amount
-        oil_grams += amount * COOKING_OIL_RATIO.get(ingredient.get("cooking") or "none", 0.0)
-        ingredients.append({"label": str(ingredient.get("label") or food["name"])[:100], "grams": round(amount, 1), "foodCode": str(ingredient["food_code"]).strip()})
-    if oil_grams > 0:
-        add(total, scale(OIL_PER100, oil_grams))
-        grams += oil_grams
-        ingredients.append({"label": OIL_LABEL, "grams": round(oil_grams, 1), "foodCode": None})
-    # 包装の栄養表示は、材料からの推定より確か。表示にある項目だけ置き換える
+        ingredients.append({"label": _text(ingredient.get("label") or food["name"], 100), "grams": round(amount, 1), "foodCode": str(ingredient["food_code"]).strip()})
+    # 包装の栄養表示(食べた分)は、材料からの推定より確か。表示にある項目だけ置き換える
     from_label = label_override(total, dish.get("label"))
     confidence = dish.get("confidence")
     return {
-        "name": str(dish["name"])[:100],
-        "nameTh": str(dish.get("name_th") or "")[:100],
+        "name": _text(dish["name"], 100),
+        "nameTh": _text(dish.get("name_th"), 100),
         "grams": round(grams, 1),
         "source": "label" if from_label else "estimate",
         "confidence": float(confidence) if isinstance(confidence, (int, float)) else None,
-        "portionNote": str(dish.get("portion_note") or "")[:200],
+        "portionNote": _text(dish.get("portion_basis"), 200),
         "per100": per100_from_total(total, grams),
         "ingredients": ingredients,
+        "detail": {
+            "observations": _text(dish.get("observations"), 600),
+            "portionBasis": _text(dish.get("portion_basis"), 600),
+            "alternatives": [_text(a, 100) for a in (dish.get("alternatives") or [])[:5] if _text(a, 100)],
+            "dishRef": _text(dish.get("dish_ref"), 60),
+            "eatenRatio": ratio,
+            "cooking": dish.get("cooking") if dish.get("cooking") in COOKING else "",
+            "flags": [],
+        },
+        # 確認用(Portal には送らない): 作った量あたりのエネルギー
+        "_kcal_made": (total["kcal"] / ratio) if ratio > 0 else 0.0,
     }
+
+
+def kcal_of(item: dict) -> float:
+    """品目(compute_dish の結果)の、食べた分のエネルギー(kcal)。"""
+    return item["per100"]["kcal"] * item["grams"] / 100.0

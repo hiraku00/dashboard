@@ -15,7 +15,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-DEFAULT_TIMEOUT = 600
+# 量の見積もりは推論を深くするので、1食に数分かかってよい(解析は Mac の裏で進む)
+DEFAULT_TIMEOUT = 900
+DEFAULT_EFFORT = "high"
 KEYCHAIN_SERVICE = "auto-daily-report-claude-oauth-token"
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 TOOLS = "Read,Grep"
@@ -35,7 +37,7 @@ def keychain_token() -> str | None:
     return token if result.returncode == 0 and token else None
 
 
-def build_command(workdir: Path, schema: dict, model: str | None) -> list[str]:
+def build_command(workdir: Path, schema: dict, model: str | None, effort: str | None = DEFAULT_EFFORT) -> list[str]:
     command = [
         "claude", "-p",
         "--output-format", "json",
@@ -48,6 +50,8 @@ def build_command(workdir: Path, schema: dict, model: str | None) -> list[str]:
     ]
     if model:
         command += ["--model", model]
+    if effort:
+        command += ["--effort", effort]
     return command
 
 
@@ -66,7 +70,7 @@ def parse_output(stdout: str) -> tuple[dict, str]:
     return structured, ", ".join(models)
 
 
-def run_claude(prompt: str, schema: dict, workdir: Path, model: str | None = None, timeout: int = DEFAULT_TIMEOUT) -> tuple[dict, str]:
+def run_claude(prompt: str, schema: dict, workdir: Path, model: str | None = None, timeout: int = DEFAULT_TIMEOUT, effort: str | None = DEFAULT_EFFORT) -> tuple[dict, str]:
     """プロンプトを標準入力で渡し、(構造化された結果, モデル名)を返す。workdir には写真と成分表の一覧だけを置く。"""
     if not shutil.which("claude"):
         raise ClaudeError("claude コマンドが見つかりません(Claude Code をインストールしてログインしてください)")
@@ -77,7 +81,7 @@ def run_claude(prompt: str, schema: dict, workdir: Path, model: str | None = Non
         if token:
             env[TOKEN_ENV] = token
     try:
-        result = subprocess.run(build_command(workdir, schema, model), input=prompt, capture_output=True, text=True,
+        result = subprocess.run(build_command(workdir, schema, model, effort), input=prompt, capture_output=True, text=True,
                                 timeout=timeout, env=env, cwd=workdir)
     except subprocess.TimeoutExpired as exc:
         raise ClaudeError(f"claude が {timeout} 秒以内に応答しませんでした") from exc

@@ -8,7 +8,7 @@ import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
 
 const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
-const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note";
+const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note, analysis_notes";
 
 async function assemble(rows: MealRow[]): Promise<MealView[]> {
   if (!rows.length) return [];
@@ -16,7 +16,7 @@ async function assemble(rows: MealRow[]): Promise<MealView[]> {
   const marks = ids.map(() => "?").join(",");
   const [photos, items] = await env.DB.batch([
     env.DB.prepare(`SELECT id, meal_id FROM meal_photos WHERE meal_id IN (${marks}) ORDER BY position`).bind(...ids),
-    env.DB.prepare(`SELECT id, meal_id, name, name_th, grams, source, confidence, portion_note, per100, ingredients FROM meal_items WHERE meal_id IN (${marks}) ORDER BY position`).bind(...ids),
+    env.DB.prepare(`SELECT id, meal_id, name, name_th, grams, source, confidence, portion_note, per100, ingredients, detail FROM meal_items WHERE meal_id IN (${marks}) ORDER BY position`).bind(...ids),
   ]);
   const photosBy = new Map<string, string[]>();
   for (const photo of (photos.results ?? []) as MealRow[]) photosBy.set(String(photo.meal_id), [...(photosBy.get(String(photo.meal_id)) ?? []), String(photo.id)]);

@@ -1,7 +1,7 @@
 /** 食事記録の画面の形(サーバーが D1 から組み立て、クライアントが描く)。I/O の無い型と純関数だけ。 */
 
 import { emptyNutrients, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
-import type { Ingredient, ItemSource, MealType, PlaceKind } from "./meal-input.ts";
+import { EMPTY_DETAIL, EMPTY_NOTES, normalizeDetail, normalizeNotes, type AnalysisNotes, type Ingredient, type ItemDetail, type ItemSource, type MealType, type PlaceKind } from "./meal-input.ts";
 
 export type MealStatus = "pending" | "analyzing" | "ready" | "failed" | "confirmed";
 
@@ -23,6 +23,8 @@ export type MealItemView = {
   portionNote: string;
   per100: Nutrients;
   ingredients: Ingredient[];
+  /** 料理ごとの根拠(写真で見たこと・量の根拠・食べた割合など) */
+  detail: ItemDetail;
 };
 
 export type MealView = {
@@ -39,6 +41,8 @@ export type MealView = {
   photoIds: string[];
   items: MealItemView[];
   totals: Nutrients;
+  /** 解析の補足(メモの反映・置いた前提・本人に確かめたいこと) */
+  notes: AnalysisNotes;
 };
 
 export type MealsModel = {
@@ -55,6 +59,14 @@ export type MealsModel = {
 export type RecentPlace = { name: string; url: string };
 
 export type MealRow = Record<string, unknown>;
+
+function parseJson(raw: unknown): unknown {
+  try {
+    return JSON.parse(String(raw ?? "{}"));
+  } catch {
+    return null;
+  }
+}
 
 function parseIngredients(raw: unknown): Ingredient[] {
   try {
@@ -88,6 +100,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     portionNote: String(item.portion_note ?? ""),
     per100: readNutrients(item.per100) ?? emptyNutrients(),
     ingredients: parseIngredients(item.ingredients),
+    detail: normalizeDetail(parseJson(item.detail)) ?? { ...EMPTY_DETAIL },
   }));
   return {
     id: String(row.id),
@@ -103,6 +116,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     photoIds,
     items,
     totals: itemTotals(items),
+    notes: normalizeNotes(parseJson(row.analysis_notes)) ?? { ...EMPTY_NOTES },
   };
 }
 
