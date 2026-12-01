@@ -130,6 +130,30 @@ test("the manager lists menus with their total kcal, and a new menu needs a name
   expect(JSON.parse(String(init.body))).toEqual({ name: "朝の納豆", mealType: "", items: [{ foodCode: "04046", label: "糸引き納豆", grams: 45 }] });
 });
 
+test("duplicating a menu opens a new one with the same foods under a copied name; changing a food and saving creates it, and the original is left alone", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "new" }), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const onChanged = vi.fn();
+  render(<MenuManager model={MODEL} onChanged={onChanged} />);
+  fireEvent.click(screen.getByRole("button", { name: "夜の定番を複製" }));
+
+  expect(screen.getByText("新しいメニュー", { selector: "h2, h3" })).toBeTruthy();       // 直すではなく、新しいメニュー
+  expect((screen.getByPlaceholderText("例: 夜の定番") as HTMLInputElement).value).toBe("夜の定番(コピー)");
+  expect((screen.getByLabelText("鶏むね(皮つき)の量(g)") as HTMLInputElement).value).toBe("270");
+  fireEvent.change(screen.getByPlaceholderText("例: 夜の定番"), { target: { value: "夜の定番(塩麹)" } });
+  fireEvent.change(screen.getByLabelText("鶏むね(皮つき)の量(g)"), { target: { value: "250" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "保存する" }).at(-1)!);
+
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+  expect(url).toBe("/api/meals/menus");                                                  // 元のメニューへのPUTではなく、新規のPOST
+  expect(init.method).toBe("POST");
+  expect(JSON.parse(String(init.body))).toEqual({ name: "夜の定番(塩麹)", mealType: "dinner", items: [
+    { foodCode: "11219", label: "鶏むね(皮つき)", grams: 250 },
+    { foodCode: "C1a2b3c4d", label: "シラチャー", grams: 15 },
+  ] });
+});
+
 test("a custom food is made from a label: it needs a name and an energy, and sends per-serving values with the basis", async () => {
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ foodCode: "Cabcdef12", per100: per100(100) }), { status: 201 }));
   vi.stubGlobal("fetch", fetchMock);

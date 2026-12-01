@@ -322,6 +322,7 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
                     </div>
                     <span className="ml-menu-actions">
                       <button type="button" className="table-action" disabled={busy} onClick={() => setEditing({ id: menu.id, name: menu.name, mealType: menu.mealType, items: menu.items.map((item) => ({ ...item })) })}>直す</button>
+                      <button type="button" className="table-action" aria-label={`${menu.name}を複製`} disabled={busy} onClick={() => setEditing({ id: null, name: `${menu.name}(コピー)`.slice(0, 60), mealType: menu.mealType, items: menu.items.map((item) => ({ ...item })) })}>複製</button>
                       <button type="button" className="table-action danger" disabled={busy} onClick={() => removeMenu(menu)}>消す</button>
                     </span>
                   </li>
