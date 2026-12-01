@@ -11,8 +11,6 @@ import { POST as placeLinkPost } from "@/app/api/meals/place-link/route";
 import { POST as menusPost } from "@/app/api/meals/menus/route";
 import { DELETE as menuDelete, PUT as menuPut } from "@/app/api/meals/menus/[id]/route";
 import { POST as customFoodPost } from "@/app/api/meals/custom-foods/route";
-import { POST as dishesPost } from "@/app/api/meals/dishes/route";
-import { DELETE as dishDelete, PUT as dishPut } from "@/app/api/meals/dishes/[id]/route";
 import { PUT as customFoodPut } from "@/app/api/meals/custom-foods/[code]/route";
 import { emptyNutrients } from "@/app/lib/meal-nutrients";
 
@@ -318,12 +316,12 @@ describe("my menus and my own foods", () => {
     const { id } = (await created.json()) as Json;
     let menu = (await model()).menus.find((entry: Json) => entry.id === id);
     expect(menu).toMatchObject({ name: "夜の定番", mealType: "dinner", useCount: 0 });
-    expect(menu.parts.map((item: Json) => [item.label, item.grams, item.per100.kcal])).toEqual([["鶏むね(皮つき)", 270, 133], ["ご飯", 200, 156]]);
+    expect(menu.items.map((item: Json) => [item.label, item.grams, item.per100.kcal])).toEqual([["鶏むね(皮つき)", 270, 133], ["ご飯", 200, 156]]);
 
     expect((await menuPut(json("PUT", { name: "夜の定番(増量)", mealType: "dinner", items: [{ foodCode: "M-CHICKEN", label: "鶏むね(皮つき)", grams: 300 }] }), context(id))).status).toBe(200);
     menu = (await model()).menus.find((entry: Json) => entry.id === id);
     expect(menu).toMatchObject({ name: "夜の定番(増量)" });
-    expect(menu.parts).toHaveLength(1);
+    expect(menu.items).toHaveLength(1);
 
     // 成分表に無い食品・不正な本文は断る。無いメニューは404
     expect((await menusPost(json("POST", { name: "x", items: [{ foodCode: "NOPE", label: "謎", grams: 10 }] }))).status).toBe(400);
@@ -376,99 +374,43 @@ describe("my menus and my own foods", () => {
   });
 });
 
-describe("dishes: the same dish made in different ways, used by a menu", () => {
+describe("a menu is a flat set of foods", () => {
   const model = async (date = "2026-12-01") => (await (await listGet(new Request(`http://x/api/meals?date=${date}`))).json()) as Json;
-  const food = (code: string, label: string, grams: number) => ({ foodCode: code, label, grams });
 
-  async function seed() {
-    await foodsPost(json("POST", { foods: [
-      { foodCode: "D-CHICKEN", name: "若どり むね 皮つき 生", values: { kcal: 133 } },
-      { foodCode: "D-SALT", name: "食塩", values: { kcal: 0, salt: 99 } },
-      { foodCode: "D-SAKE", name: "清酒 普通酒", values: { kcal: 107 } },
-      { foodCode: "D-BROCCOLI", name: "ブロッコリー 電子レンジ調理", values: { kcal: 56 } },
-    ] }, SERVICE));
-    const created = await customFoodPost(json("POST", { name: "塩麹(概算)", basisGrams: 100, values: { kcal: 100 }, note: "概算" }));
-    return ((await created.json()) as Json).foodCode as string;
-  }
-
-  test("a dish is created with its methods, listed with each food's values, edited (keeping method ids) and deleted", async () => {
-    const koji = await seed();
-    const created = await dishesPost(json("POST", { name: "鶏むねの調理", variants: [
-      { id: "salt-sake", name: "塩+料理酒", items: [food("D-CHICKEN", "鶏むね", 270), food("D-SALT", "塩", 1.5), food("D-SAKE", "料理酒", 15)] },
-      { name: "塩麹のみ", items: [food("D-CHICKEN", "鶏むね", 270), food(koji, "塩麹", 30)] },
-    ] }));
-    expect(created.status).toBe(201);
-    const { id, variants } = (await created.json()) as Json;
-    expect(variants.map((variant: Json) => variant.name)).toEqual(["塩+料理酒", "塩麹のみ"]);
-    expect(variants[0].id).toBe("salt-sake");
-    let dish = (await model()).dishes.find((entry: Json) => entry.id === id);
-    expect(dish.variants.map((variant: Json) => [variant.name, variant.items.map((item: Json) => [item.label, item.grams, item.per100.kcal])])).toEqual([
-      ["塩+料理酒", [["鶏むね", 270, 133], ["塩", 1.5, 0], ["料理酒", 15, 107]]],
-      ["塩麹のみ", [["鶏むね", 270, 133], ["塩麹", 30, 100]]],
-    ]);
-
-    // 入れ替え(作り方のidを送れば、そのまま)。成分表に無い食品・不正な本文は断り、無い料理は404
-    expect((await dishPut(json("PUT", { name: "鶏むねの調理(改)", variants: [{ id: "salt-sake", name: "塩+料理酒", items: [food("D-CHICKEN", "鶏むね", 300)] }] }), context(id))).status).toBe(200);
-    dish = (await model()).dishes.find((entry: Json) => entry.id === id);
-    expect(dish).toMatchObject({ name: "鶏むねの調理(改)" });
-    expect(dish.variants).toHaveLength(1);
-    expect((await dishesPost(json("POST", { name: "x", variants: [{ name: "a", items: [food("NOPE", "謎", 10)] }] }))).status).toBe(400);
-    expect((await dishesPost(json("POST", { name: "x", variants: [] }))).status).toBe(400);
-    expect((await dishPut(json("PUT", { name: "x", variants: [{ name: "a", items: [food("D-SALT", "塩", 1)] }] }), context(crypto.randomUUID()))).status).toBe(404);
-
-    expect(((await (await dishDelete(new Request("http://x", { method: "DELETE" }), context(id))).json()) as Json).deleted).toBe(true);
-    expect((await model()).dishes.map((entry: Json) => entry.id)).not.toContain(id);
-  });
-
-  test("a menu references a dish with its default method; a missing dish or method is refused; a deleted dish drops out of the menu's view", async () => {
-    await seed();
-    const id = ((await (await dishesPost(json("POST", { name: "参照される料理", variants: [{ id: "v1", name: "A", items: [food("D-CHICKEN", "鶏むね", 100)] }, { id: "v2", name: "B", items: [food("D-SALT", "塩", 2)] }] }))).json()) as Json).id as string;
-    const made = await menusPost(json("POST", { name: "料理入りメニュー", mealType: "dinner", items: [{ kind: "dish", dishId: id, variantId: "v2" }, food("D-BROCCOLI", "ブロッコリー", 100)] }));
-    expect(made.status).toBe(201);
-    const menuId = ((await made.json()) as Json).id as string;
-    let menu = (await model()).menus.find((entry: Json) => entry.id === menuId);
-    expect(menu.parts[0]).toEqual({ kind: "dish", dishId: id, variantId: "v2" });
-    expect(menu.parts[1]).toMatchObject({ kind: "food", label: "ブロッコリー", grams: 100, per100: { kcal: 56 } });
-
+  test("a dish reference is refused, and a dish part left in an old menu is not shown", async () => {
+    await foodsPost(json("POST", { foods: [{ foodCode: "F-BROCCOLI", name: "ブロッコリー", values: { kcal: 56 } }] }, SERVICE));
     expect((await menusPost(json("POST", { name: "x", items: [{ kind: "dish", dishId: crypto.randomUUID(), variantId: "" }] }))).status).toBe(400);
-    expect((await menusPost(json("POST", { name: "x", items: [{ kind: "dish", dishId: id, variantId: "nope" }] }))).status).toBe(400);
-    expect((await menuPut(json("PUT", { name: "料理入りメニュー", items: [{ kind: "dish", dishId: id, variantId: "v1" }] }), context(menuId))).status).toBe(200);
-
-    await dishDelete(new Request("http://x", { method: "DELETE" }), context(id));
-    menu = (await model()).menus.find((entry: Json) => entry.id === menuId);
-    expect(menu.parts).toEqual([{ kind: "dish", dishId: id, variantId: "v1" }]);        // 参照は残るが、料理が無いので、画面は開かない(expandMenu が飛ばす)
+    const now = new Date().toISOString();
+    await env.DB.prepare("INSERT INTO my_menus (id,name,meal_type,items,created_at,updated_at) VALUES (?,?,?,?,?,?)")
+      .bind("00000000-0000-4000-8000-0000000000f1", "古いメニュー", "dinner", JSON.stringify([{ kind: "dish", dishId: crypto.randomUUID(), variantId: "" }, { foodCode: "F-BROCCOLI", label: "ブロッコリー", grams: 100 }]), now, now).run();
+    const menu = (await model()).menus.find((entry: Json) => entry.id === "00000000-0000-4000-8000-0000000000f1");
+    expect(menu.items.map((item: Json) => item.label)).toEqual(["ブロッコリー"]);
   });
 
-  test("a recording keeps each food's dish and method in the meal's item (shown on the card)", async () => {
-    await seed();
+  test("a recording from a menu keeps the foods as they are, with no dish or method on the items", async () => {
+    await foodsPost(json("POST", { foods: [{ foodCode: "F-CHICKEN", name: "若どり むね 皮つき 生", values: { kcal: 133 } }] }, SERVICE));
     const form = new FormData();
     for (const [key, value] of Object.entries({ eatenAt: "2026-12-01T20:00:00+07:00", mealType: "dinner", placeKind: "home" })) form.set(key, value);
-    form.set("menuItems", JSON.stringify([
-      { foodCode: "D-CHICKEN", label: "鶏むね", grams: 270, group: "鶏むねの調理", variant: "塩+料理酒" },
-      { foodCode: "D-BROCCOLI", label: "ブロッコリー", grams: 100 },
-    ]));
+    form.set("menuItems", JSON.stringify([{ foodCode: "F-CHICKEN", label: "鶏むね", grams: 270, group: "無視される", variant: "無視される" }]));
     const body = (await (await createPost(new Request("http://x/api/meals", { method: "POST", headers: BROWSER, body: form }))).json()) as Json;
     const meal = (await model()).meals.find((entry: Json) => entry.id === body.id);
-    expect(meal.items[0].detail).toMatchObject({ dishRef: "鶏むねの調理", observations: "塩+料理酒" });
-    expect(meal.items[1].detail).toMatchObject({ dishRef: "", observations: "" });
-    expect(meal.items.map((item: Json) => item.source)).toEqual(["my_food", "my_food"]);
+    expect(meal.items[0]).toMatchObject({ source: "my_food", grams: 270 });
+    expect(meal.items[0].detail).toMatchObject({ dishRef: "", observations: "" });
   });
 });
 
 describe("units on menu foods", () => {
-  test("a unit (1房 = 20g) is kept in a menu and in a dish's method, and comes back with the food's values", async () => {
+  test("a unit (1房 = 20g) is kept in a menu and comes back with the food's values", async () => {
     await foodsPost(json("POST", { foods: [{ foodCode: "U-BROCCOLI", name: "ブロッコリー", values: { kcal: 56 } }] }, SERVICE));
     const unit = { unitName: "房", unitGrams: 20 };
     const menuId = ((await (await menusPost(json("POST", { name: "単位つき", items: [{ foodCode: "U-BROCCOLI", label: "ブロッコリー", grams: 100, ...unit }] }))).json()) as Json).id as string;
-    const dishId = ((await (await dishesPost(json("POST", { name: "付け合わせ", variants: [{ id: "a", name: "A", items: [{ foodCode: "U-BROCCOLI", label: "ブロッコリー", grams: 60, ...unit }] }] }))).json()) as Json).id as string;
     const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
-    expect(model.menus.find((menu: Json) => menu.id === menuId).parts[0]).toMatchObject({ kind: "food", grams: 100, unit: { name: "房", grams: 20 }, per100: { kcal: 56 } });
-    expect(model.dishes.find((dish: Json) => dish.id === dishId).variants[0].items[0]).toMatchObject({ grams: 60, unit: { name: "房", grams: 20 } });
+    expect(model.menus.find((menu: Json) => menu.id === menuId).items[0]).toMatchObject({ grams: 100, unit: { name: "房", grams: 20 }, per100: { kcal: 56 } });
     // 単位が不完全なら断る。単位を外して保存すれば、gに戻る
     expect((await menusPost(json("POST", { name: "x", items: [{ foodCode: "U-BROCCOLI", label: "ブロッコリー", grams: 100, unitName: "房" }] }))).status).toBe(400);
     await menuPut(json("PUT", { name: "単位つき", items: [{ foodCode: "U-BROCCOLI", label: "ブロッコリー", grams: 100 }] }), context(menuId));
     const after = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
-    expect(after.menus.find((menu: Json) => menu.id === menuId).parts[0].unit).toBeUndefined();
+    expect(after.menus.find((menu: Json) => menu.id === menuId).items[0].unit).toBeUndefined();
   });
 });
 

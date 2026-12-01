@@ -48,42 +48,8 @@ export type MealView = {
 /** マイメニューの食材1つ(成分表か自分の食品の、100gあたりの値つき。画面でグラムを変えたとき、その場で計算するため) */
 export type MenuItemView = { foodCode: string; label: string; grams: number; per100: Nutrients; unit?: { name: string; grams: number } };
 
-/** 料理(作り方の違いをまとめたもの。例「鶏むねの調理」= 塩+料理酒 / 塩麹のみ)。作り方ごとに食材とグラム */
-export type DishVariantView = { id: string; name: string; items: MenuItemView[] };
-export type DishView = { id: string; name: string; variants: DishVariantView[] };
-
-/** マイメニューの部品: 食材そのもの、か、料理の参照(variantId は既定の作り方。空なら先頭) */
-export type MenuPartView = ({ kind: "food" } & MenuItemView) | { kind: "dish"; dishId: string; variantId: string };
-
-/** マイメニュー(よく食べる食事の定番セット) */
-export type MenuView = { id: string; name: string; mealType: MealType | ""; useCount: number; parts: MenuPartView[] };
-
-/** メニューを食材の並びに開いたもの。料理から来た食材には、料理(dishId・group)と作り方(variantId・variant)が付く */
-export type ExpandedItem = MenuItemView & { dishId?: string; group?: string; variantId?: string; variant?: string };
-
-/** 料理の作り方を選ぶ(指定が無い・見つからなければ先頭) */
-export function pickVariant(dish: DishView, variantId: string | undefined): DishVariantView | null {
-  return dish.variants.find((variant) => variant.id === variantId) ?? dish.variants[0] ?? null;
-}
-
-/** メニューを食材の並びに開く。choice は、料理ごとに選んだ作り方({ 料理のid: 作り方のid })。無ければ、メニューの既定。
- *  料理が消されている・食材が無い料理は、出さない */
-export function expandMenu(menu: Pick<MenuView, "parts">, dishes: DishView[], choice: Record<string, string> = {}): ExpandedItem[] {
-  const result: ExpandedItem[] = [];
-  for (const part of menu.parts) {
-    if (part.kind === "food") {
-      const { kind: _kind, ...item } = part;
-      void _kind;
-      result.push(item);
-      continue;
-    }
-    const dish = dishes.find((entry) => entry.id === part.dishId);
-    const variant = dish ? pickVariant(dish, choice[part.dishId] ?? part.variantId) : null;
-    if (!dish || !variant) continue;
-    for (const item of variant.items) result.push({ ...item, dishId: dish.id, group: dish.name, variantId: variant.id, variant: variant.name });
-  }
-  return result;
-}
+/** マイメニュー(よく食べる食事の定番セット。食材と量を並べた平らなもの) */
+export type MenuView = { id: string; name: string; mealType: MealType | ""; useCount: number; items: MenuItemView[] };
 
 /** 自分で足した食品(成分表に無いソース・調味料など) */
 export type CustomFoodView = { foodCode: string; name: string; note: string; per100: Nutrients };
@@ -95,8 +61,6 @@ export type MealsModel = {
   recentPlaces: RecentPlace[];
   /** マイメニュー(使った回数の多い順) */
   menus: MenuView[];
-  /** 料理(作り方の違いをまとめたもの) */
-  dishes: DishView[];
   /** 自分で足した食品 */
   customFoods: CustomFoodView[];
   /** その日の食事(時刻順) */

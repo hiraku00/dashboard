@@ -1,6 +1,6 @@
 import { ensureSchema } from "@/db";
 import { normalizeMenu } from "@/app/lib/meal-input";
-import { deleteMenu, missingDishError, missingFoodsError, saveMenu } from "@/app/lib/meal-store";
+import { deleteMenu, missingFoodsError, saveMenu } from "@/app/lib/meal-store";
 import { route } from "@/app/lib/route";
 
 /** PUT: マイメニューをまるごと入れ替える(本文は POST /api/meals/menus と同じ)。DELETE: 消す(これまでの食事の記録は残る)。 */
@@ -15,8 +15,7 @@ export const PUT = route(async (request: Request, { params }: Context) => {
   const normalized = normalizeMenu(await request.json().catch(() => null));
   if (!normalized.ok) return Response.json({ error: normalized.error }, { status: 400 });
   await ensureSchema({ seed: false });
-  const codes = normalized.menu.items.flatMap((part) => (part.kind === "dish" ? [] : [part.foodCode]));
-  const problem = (await missingFoodsError(codes)) ?? (await missingDishError(normalized.menu.items));
+  const problem = await missingFoodsError(normalized.menu.items.map((item) => item.foodCode));
   if (problem) return Response.json({ error: problem }, { status: 400 });
   return (await saveMenu(id, normalized.menu)) ? Response.json({ ok: true, id }) : notFound();
 });
