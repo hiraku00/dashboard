@@ -10,7 +10,7 @@ import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABE
 import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, dayTotals, itemNutrients, itemTotals, shiftDay, timeLabel, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { weekdayLabel } from "./lib/daily-report-summary";
-import { Chips, FoodPicker, Panel, PlaceFields, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
+import { Chips, FoodPicker, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
 import { MenuManager, MenuRecorder } from "./meals-menu";
 
 /** /meals のワークスペース(docs/meal-log-design.md)。タブは「記録」(写真を足す・確認が要る食事)と「日別」(その日の食事と合計)。
@@ -21,11 +21,6 @@ type Tab = "log" | "day" | "menu";
 const TABS: [Tab, string][] = [["log", "記録"], ["day", "日別"], ["menu", "メニュー"]];
 const POLL_MS = 20_000;
 const GROUPS: NutrientGroup[] = ["main", "vitamin", "mineral"];
-const TAKEN_AT_NOTE: Record<TakenAtSource, string> = {
-  exif: "写真の撮影時刻を入れました",
-  file: "写真ファイルの日時を入れました(撮影時刻が無かったため)",
-  now: "写真に時刻が無かったので、いまの時刻です。違えば直してください",
-};
 
 const mealsHref = (day: string, tab: Tab) => `/meals?date=${day}${tab === "day" ? "&tab=day" : ""}`;
 const dayLabel = (day: string) => `${day.slice(0, 4)}/${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}(${weekdayLabel(day)})`;
@@ -503,6 +498,7 @@ function ItemsTable({ items, disabled, onChange, onRemove }: { items: EditItem[]
                 <input type="text" aria-label="名前" value={item.name} maxLength={100} disabled={disabled} onChange={(event) => onChange(index, { name: event.target.value })} />
                 {item.nameTh ? <small>{item.nameTh}</small> : null}
                 {item.portionNote ? <small>{item.portionNote}</small> : null}
+                {item.source === "my_food" && item.detail.dishRef ? <small className="ml-dish-tag">{item.detail.dishRef}{item.detail.observations ? `(${item.detail.observations})` : ""}</small> : null}
                 {item.detail.eatenRatio < 1 ? <small className="ml-eaten">食べた割合 {Math.round(item.detail.eatenRatio * 100)}%</small> : null}
                 {item.detail.flags.length ? <small className="ml-flag" role="note">⚠ 要確認: {item.detail.flags.join(" / ")}</small> : null}
                 {item.ingredients.length ? <small>{item.ingredients.map((ingredient) => `${ingredient.label} ${Math.round(ingredient.grams)}g`).join("、")}</small> : null}
