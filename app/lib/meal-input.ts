@@ -1,0 +1,197 @@
+/** 食事記録(/meals)の入力の検証と、時刻まわりの純関数。I/O は無い(単体テストが workerd 抜きで読み込める)。
+ *  ブラウザの POST /api/meals と PUT /api/meals/:id、Mac の POST /api/meals/:id/analysis が、どれもここを通る。 */
+
+import { readNutrients, type Nutrients } from "./meal-nutrients.ts";
+import { todoDate } from "./todo-date.ts";
+
+export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
+export type MealType = (typeof MEAL_TYPES)[number];
+export const MEAL_TYPE_LABEL: Record<MealType, string> = { breakfast: "朝", lunch: "昼", dinner: "夜", snack: "間食" };
+
+export const PLACE_KINDS = ["home", "out"] as const;
+export type PlaceKind = (typeof PLACE_KINDS)[number];
+
+export const ITEM_SOURCES = ["label", "official", "my_food", "estimate", "manual"] as const;
+export type ItemSource = (typeof ITEM_SOURCES)[number];
+export const ITEM_SOURCE_LABEL: Record<ItemSource, string> = { label: "表示", official: "公式", my_food: "マイ食品", estimate: "推定", manual: "手入力" };
+
+export const MAX_PHOTOS = 4;
+/** ブラウザで縮小した JPEG の上限。長辺1568px・品質0.85なら300〜600KBなので、これを超えるのは縮小を通っていない */
+export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+export const MAX_ITEMS = 30;
+const MAX_GRAMS = 5000;
+const MAX_RAW_CHARS = 20_000;
+
+/** 食事の「日」(1日の境目は他の画面と同じ Asia/Bangkok) */
+export function mealDay(eatenAt: string): string {
+  return todoDate(new Date(eatenAt));
+}
+
+/** 時刻(Asia/Bangkok の時)から、朝・昼・夜・間食の既定を決める */
+export function defaultMealType(hour: number): MealType {
+  if (hour >= 5 && hour < 10) return "breakfast";
+  if (hour >= 10 && hour < 15) return "lunch";
+  if (hour >= 15 && hour < 17) return "snack";
+  return "dinner";
+}
+
+/** 場所の既定(夜・朝は家、昼・間食は外) */
+export function defaultPlaceKind(type: MealType): PlaceKind {
+  return type === "lunch" || type === "snack" ? "out" : "home";
+}
+
+export function isMealDay(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** ISO の日時(タイムゾーン付き)を UTC の ISO にそろえる。読めない・遠すぎる未来・古すぎるものは null */
+export function normalizeEatenAt(value: unknown, now = new Date()): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime())) return null;
+  if (time.getTime() > now.getTime() + 24 * 3600_000) return null;
+  if (time.getFullYear() < 2000) return null;
+  return time.toISOString();
+}
+
+export type MealFields = {
+  eatenAt: string;
+  day: string;
+  mealType: MealType;
+  placeKind: PlaceKind;
+  placeName: string;
+  placeLat: number | null;
+  placeLng: number | null;
+  note: string;
+};
+
+const text = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+function coordinate(value: unknown, limit: number): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
+}
+
+/** 新しい食事のフォーム(撮った時刻・食事の種類・場所・メモ)を検証する */
+export function normalizeMealFields(raw: Record<string, unknown>, now = new Date()): { ok: true; fields: MealFields } | { ok: false; error: string } {
+  const eatenAt = normalizeEatenAt(raw.eatenAt, now);
+  if (!eatenAt) return { ok: false, error: "eatenAtは、タイムゾーン付きのISO日時で指定してください。" };
+  if (!MEAL_TYPES.includes(raw.mealType as MealType)) return { ok: false, error: "mealTypeは breakfast・lunch・dinner・snack のどれかです。" };
+  if (!PLACE_KINDS.includes(raw.placeKind as PlaceKind)) return { ok: false, error: "placeKindは home か out です。" };
+  const placeKind = raw.placeKind as PlaceKind;
+  return {
+    ok: true,
+    fields: {
+      eatenAt,
+      day: mealDay(eatenAt),
+      mealType: raw.mealType as MealType,
+      placeKind,
+      // 家のときは店名を持たない(あとで外へ直しても、消えた店名が残らないように)
+      placeName: placeKind === "home" ? "" : text(raw.placeName, 100),
+      placeLat: coordinate(raw.placeLat, 90),
+      placeLng: coordinate(raw.placeLng, 180),
+      note: text(raw.note, 300),
+    },
+  };
+}
+
+export type Ingredient = { label: string; grams: number; foodCode: string | null };
+
+export type MealItemInput = {
+  name: string;
+  nameTh: string;
+  grams: number;
+  source: ItemSource;
+  confidence: number | null;
+  portionNote: string;
+  per100: Nutrients;
+  ingredients: Ingredient[];
+};
+
+function normalizeIngredients(raw: unknown): Ingredient[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 40) return null;
+  const result: Ingredient[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") return null;
+    const record = entry as Record<string, unknown>;
+    const label = text(record.label, 100);
+    const grams = record.grams;
+    if (!label || typeof grams !== "number" || !Number.isFinite(grams) || grams < 0 || grams > MAX_GRAMS) return null;
+    result.push({ label, grams, foodCode: typeof record.foodCode === "string" && record.foodCode ? record.foodCode.slice(0, 20) : null });
+  }
+  return result;
+}
+
+/** 品目(料理)の並びを検証する。画面で直した結果と、Mac の解析結果が同じ形 */
+export function normalizeItems(raw: unknown): { ok: true; items: MealItemInput[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "itemsは配列で指定してください。" };
+  if (raw.length > MAX_ITEMS) return { ok: false, error: `itemsは${MAX_ITEMS}件までです。` };
+  const items: MealItemInput[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const where = `items[${index}]`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { ok: false, error: `${where}がオブジェクトではありません。` };
+    const record = entry as Record<string, unknown>;
+    const name = text(record.name, 100);
+    if (!name) return { ok: false, error: `${where}.nameが空です。` };
+    const grams = record.grams;
+    if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS) return { ok: false, error: `${where}.gramsは0より大きく${MAX_GRAMS}以下の数にしてください。` };
+    const source = record.source ?? "estimate";
+    if (!ITEM_SOURCES.includes(source as ItemSource)) return { ok: false, error: `${where}.sourceが正しくありません。` };
+    const per100 = readNutrients(record.per100);
+    if (!per100) return { ok: false, error: `${where}.per100は、栄養の値(0以上の数)のオブジェクトにしてください。` };
+    const ingredients = normalizeIngredients(record.ingredients);
+    if (!ingredients) return { ok: false, error: `${where}.ingredientsが正しくありません。` };
+    const confidence = record.confidence;
+    items.push({
+      name,
+      nameTh: text(record.nameTh, 100),
+      grams,
+      source: source as ItemSource,
+      confidence: typeof confidence === "number" && Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : null,
+      portionNote: text(record.portionNote, 200),
+      per100,
+      ingredients,
+    });
+  }
+  return { ok: true, items };
+}
+
+export type AnalysisInput =
+  | { ok: true; status: "ready"; items: MealItemInput[]; model: string; seconds: number | null; raw: string }
+  | { ok: true; status: "failed"; error: string; model: string; seconds: number | null; raw: string };
+
+/** Mac の解析結果({ status: "ready", items, model, seconds, raw } か { status: "failed", error })を検証する */
+export function normalizeAnalysis(raw: unknown): AnalysisInput | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "本文がオブジェクトではありません。" };
+  const body = raw as Record<string, unknown>;
+  const model = text(body.model, 80);
+  const seconds = typeof body.seconds === "number" && Number.isFinite(body.seconds) && body.seconds >= 0 ? body.seconds : null;
+  const rawText = typeof body.raw === "string" ? body.raw.slice(0, MAX_RAW_CHARS) : "";
+  if (body.status === "failed") {
+    return { ok: true, status: "failed", error: text(body.error, 500) || "解析に失敗しました。", model, seconds, raw: rawText };
+  }
+  if (body.status !== "ready") return { ok: false, error: "statusは ready か failed です。" };
+  const items = normalizeItems(body.items);
+  if (!items.ok) return items;
+  if (!items.items.length) return { ok: true, status: "failed", error: "食べ物が見つかりませんでした。", model, seconds, raw: rawText };
+  return { ok: true, status: "ready", items: items.items, model, seconds, raw: rawText };
+}
+
+/** 成分表の取り込み(POST /api/meals/foods)の1件。キーは food_composition の列 */
+export type FoodInput = { foodCode: string; name: string; values: Nutrients };
+
+export function normalizeFood(raw: unknown): FoodInput | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const foodCode = typeof record.foodCode === "string" ? record.foodCode.trim() : "";
+  const name = text(record.name, 200);
+  const values = readNutrients(record.values);
+  if (!/^[0-9A-Za-z_-]{1,20}$/.test(foodCode) || !name || !values) return null;
+  return { foodCode, name, values };
+}
+
+export const MAX_FOODS_PER_REQUEST = 40;

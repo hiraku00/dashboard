@@ -1,0 +1,58 @@
+import { ensureSchema } from "@/db";
+import { normalizeItems, normalizeMealFields } from "@/app/lib/meal-input";
+import { currentMealFields, deleteMeal, requeueMeal, saveEdits } from "@/app/lib/meal-store";
+import { route } from "@/app/lib/route";
+
+/** 画面で食事を直す。
+ *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, mealType?, placeKind?, placeName?, note? }:
+ *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
+ *  POST { action: "reanalyze" }: もう一度解析する(解析待ちに戻す)。
+ *  DELETE: 食事を消す(写真は残る)。 */
+type Context = { params: Promise<{ id: string }> };
+
+const isId = (id: string) => /^[0-9a-f-]{36}$/.test(id);
+const notFound = () => Response.json({ error: "食事が見つかりません。" }, { status: 404 });
+
+export const PUT = route(async (request: Request, { params }: Context) => {
+  const { id } = await params;
+  if (!isId(id)) return notFound();
+  const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") return Response.json({ error: "本文がJSONではありません。" }, { status: 400 });
+  const items = normalizeItems(body.items);
+  if (!items.ok) return Response.json({ error: items.error }, { status: 400 });
+  const confirm = body.confirm === true;
+  if (confirm && !items.items.length) return Response.json({ error: "品目が無い食事は確定できません。" }, { status: 400 });
+  await ensureSchema({ seed: false });
+  const current = await currentMealFields(id);
+  if (!current) return notFound();
+  // 送られなかった項目は、いまの値のまま(時刻は変えない)
+  const fields = normalizeMealFields({
+    eatenAt: current.eatenAt,
+    mealType: body.mealType ?? current.mealType,
+    placeKind: body.placeKind ?? current.placeKind,
+    placeName: body.placeName ?? current.placeName,
+    note: body.note ?? current.note,
+  });
+  if (!fields.ok) return Response.json({ error: fields.error }, { status: 400 });
+  const result = await saveEdits(id, { items: items.items, confirm, fields: fields.fields });
+  if (result === "not_found") return notFound();
+  if (result === "conflict") return Response.json({ error: "解析中の食事は直せません。解析が終わってから直してください。" }, { status: 409 });
+  return Response.json({ ok: true, id, status: confirm ? "confirmed" : "ready" });
+});
+
+export const POST = route(async (request: Request, { params }: Context) => {
+  const { id } = await params;
+  if (!isId(id)) return notFound();
+  const body = await request.json().catch(() => null) as { action?: unknown } | null;
+  if (body?.action !== "reanalyze") return Response.json({ error: "actionは reanalyze です。" }, { status: 400 });
+  await ensureSchema({ seed: false });
+  if (!(await requeueMeal(id))) return Response.json({ error: "この食事は、いまは解析し直せません。" }, { status: 409 });
+  return Response.json({ ok: true, id, status: "pending" });
+});
+
+export const DELETE = route(async (_request: Request, { params }: Context) => {
+  const { id } = await params;
+  if (!isId(id)) return notFound();
+  await ensureSchema({ seed: false });
+  return Response.json({ ok: true, id, deleted: await deleteMeal(id) });
+});
