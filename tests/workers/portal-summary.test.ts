@@ -4,6 +4,7 @@ import { ensureSchema } from "@/db";
 import { portalSummary } from "@/app/lib/queries/portal";
 import { assetState } from "@/app/lib/queries/manage-asset";
 import { latestFx, total as manageAssetTotal } from "@/app/lib/manage-asset-core";
+import { todoDate } from "@/app/lib/todo-date";
 
 // portalSummary() feeds the home page and /api/portal/summary. The first block
 // pins what it returns (counts, per-source latest snapshot). The asset totals use
@@ -93,6 +94,20 @@ describe("portalSummary (behaviour that must not change)", () => {
 
   test("latestAt is the newest capture across all snapshots", async () => {
     expect((await portalSummary()).assets.latestAt).toBe("2026-09-10T02:00:00Z");
+  });
+});
+
+describe("meals card", () => {
+  test("counts today's meals; kcal is only from analysed ones; unconfirmed is everything not confirmed; other days and deleted meals are left out", async () => {
+    const today = todoDate();
+    const meal = (id: string, day: string, status: string, kcal: number, deletedAt: string | null = null) =>
+      run("INSERT INTO meals (id,eaten_at,day,meal_type,status,totals,created_at,updated_at,deleted_at) VALUES (?,?,?,'lunch',?,?,?,?,?)", id, T0, day, status, JSON.stringify({ kcal }), T0, T0, deletedAt);
+    await meal("m-ready", today, "ready", 400);
+    await meal("m-confirmed", today, "confirmed", 600);
+    await meal("m-pending", today, "pending", 999);
+    await meal("m-yesterday", "2000-01-01", "confirmed", 700);
+    await meal("m-deleted", today, "ready", 800, T0);
+    expect((await portalSummary()).meals).toEqual({ todayCount: 3, todayKcal: 1000, unconfirmed: 2 });
   });
 });
 

@@ -51,9 +51,14 @@ export async function portalSummary(assetDb: D1Database = env.DB): Promise<Porta
     env.DB.prepare("SELECT COUNT(*) AS count, MAX(report_date) AS latest_date FROM daily_reports"),
     // 今週(月曜始まり、To Do と同じ Asia/Bangkok の日付)の日報の日数と活動時間。ホームのカードの1日平均に使う
     env.DB.prepare("SELECT COUNT(DISTINCT report_date) AS days, COALESCE(SUM(minutes),0) AS minutes FROM daily_report_tag_days WHERE report_date BETWEEN ? AND ?").bind(week[0], week[6]),
+    // 今日の食事(解析待ち・失敗は件数にだけ数え、エネルギーは解析が済んだ分だけ)。meals.totals は保存のたびに品目から計算し直した値
+    env.DB.prepare(`SELECT COUNT(*) AS count,
+        COALESCE(SUM(CASE WHEN status IN ('ready','confirmed') THEN json_extract(totals,'$.kcal') END),0) AS kcal,
+        COALESCE(SUM(CASE WHEN status <> 'confirmed' THEN 1 ELSE 0 END),0) AS unconfirmed
+      FROM meals WHERE day = ? AND deleted_at IS NULL`).bind(todoDate()),
     ...(sameDb ? assetStatements(env.DB) : []),
   ]), sameDb ? Promise.resolve(null) : assetDb.batch<Record<string, unknown>>(assetStatements(assetDb))]);
-  const [watch, completed, textTube, latestVideo, todoTotal, todoCompleted, openchat, dailyReport, dailyReportWeek, ...sameDbAssets] = mainResults;
+  const [watch, completed, textTube, latestVideo, todoTotal, todoCompleted, openchat, dailyReport, dailyReportWeek, meals, ...sameDbAssets] = mainResults;
   const [latestAsset, sources, latestSnapshotResult] = separateAssetResults ?? sameDbAssets;
   const latestSnapshots = (latestSnapshotResult.results ?? []) as Array<Record<string, unknown>>;
   const totals = assetTotals(latestSnapshots);
@@ -70,5 +75,6 @@ export async function portalSummary(assetDb: D1Database = env.DB): Promise<Porta
       weekDays: number(dailyReportWeek, "days"),
       weekMinutes: number(dailyReportWeek, "minutes"),
     },
+    meals: { todayCount: number(meals, "count"), todayKcal: Math.round(number(meals, "kcal")), unconfirmed: number(meals, "unconfirmed") },
   };
 }
