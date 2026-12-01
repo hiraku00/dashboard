@@ -75,39 +75,79 @@ export function exifDateToIso(date: string, offset: string | null, defaultOffset
   return Number.isNaN(new Date(iso).getTime()) ? null : iso;
 }
 
+/** TIFF の先頭(バイト順の "II" / "MM")から、撮影時刻と位置を読む */
+function parseTiff(view: DataView, tiff: number, defaultOffset: string): ExifInfo {
+  const order = view.getUint16(tiff);
+  const little = order === 0x4949;
+  if (!little && order !== 0x4d4d) return EMPTY;
+  const reader: Reader = { view, little, tiff };
+  const root = readIfd(reader, view.getUint32(tiff + 4, little));
+  const exifPointer = root.get(TAG_EXIF_IFD);
+  const gpsPointer = root.get(TAG_GPS_IFD);
+  const exif = exifPointer ? readIfd(reader, view.getUint32(exifPointer.valueOffset, little)) : new Map<number, Entry>();
+  const gps = gpsPointer ? readIfd(reader, view.getUint32(gpsPointer.valueOffset, little)) : new Map<number, Entry>();
+  const date = readAscii(reader, exif.get(TAG_DATE_ORIGINAL));
+  return {
+    takenAt: date ? exifDateToIso(date, readAscii(reader, exif.get(TAG_OFFSET_ORIGINAL)), defaultOffset) : null,
+    lat: coordinate(reader, gps, 1, 2, "S", 90),
+    lng: coordinate(reader, gps, 3, 4, "W", 180),
+  };
+}
+
+/** JPEG の APP1 から、EXIF の TIFF の位置を探す。JPEG でなければ -1 */
+function jpegTiffOffset(view: DataView): number {
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return -1;
+  let position = 2;
+  while (position + 4 <= view.byteLength) {
+    if (view.getUint8(position) !== 0xff) return -1;
+    const marker = view.getUint8(position + 1);
+    const length = view.getUint16(position + 2);
+    if (marker === 0xda || marker === 0xd9) return -1;
+    // APP1 の "Exif\0\0"
+    if (marker === 0xe1 && position + 10 <= view.byteLength && view.getUint32(position + 4) === 0x45786966 && view.getUint16(position + 8) === 0) return position + 10;
+    position += 2 + length;
+  }
+  return -1;
+}
+
+/** HEIC(iPhone の写真)など JPEG 以外: ファイルの先頭から "Exif\0\0" に続く TIFF の見出しを探す。
+ *  HEIC の EXIF は箱(ISOBMFF)の中にそのまま入っているので、箱の構造を読まずに印で見つけられる。先頭の SCAN_BYTES だけを見る */
+const SCAN_BYTES = 2 * 1024 * 1024;
+function scannedTiffOffset(view: DataView): number {
+  const end = Math.min(view.byteLength, SCAN_BYTES) - 10;
+  for (let at = 0; at < end; at += 1) {
+    if (view.getUint32(at) !== 0x45786966 || view.getUint16(at + 4) !== 0) continue;
+    const order = view.getUint32(at + 6);
+    // "II*\0" か "MM\0*"
+    if (order === 0x49492a00 || order === 0x4d4d002a) return at + 6;
+  }
+  return -1;
+}
+
 export function readExif(buffer: ArrayBuffer, defaultOffset = "+07:00"): ExifInfo {
   try {
     const view = new DataView(buffer);
-    if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return EMPTY;
-    let position = 2;
-    while (position + 4 <= view.byteLength) {
-      if (view.getUint8(position) !== 0xff) return EMPTY;
-      const marker = view.getUint8(position + 1);
-      const length = view.getUint16(position + 2);
-      if (marker === 0xda || marker === 0xd9) return EMPTY;
-      // APP1 の "Exif\0\0"
-      if (marker === 0xe1 && position + 10 <= view.byteLength && view.getUint32(position + 4) === 0x45786966 && view.getUint16(position + 8) === 0) {
-        const tiff = position + 10;
-        const order = view.getUint16(tiff);
-        const little = order === 0x4949;
-        if (!little && order !== 0x4d4d) return EMPTY;
-        const reader: Reader = { view, little, tiff };
-        const root = readIfd(reader, view.getUint32(tiff + 4, little));
-        const exifPointer = root.get(TAG_EXIF_IFD);
-        const gpsPointer = root.get(TAG_GPS_IFD);
-        const exif = exifPointer ? readIfd(reader, view.getUint32(exifPointer.valueOffset, little)) : new Map<number, Entry>();
-        const gps = gpsPointer ? readIfd(reader, view.getUint32(gpsPointer.valueOffset, little)) : new Map<number, Entry>();
-        const date = readAscii(reader, exif.get(TAG_DATE_ORIGINAL));
-        return {
-          takenAt: date ? exifDateToIso(date, readAscii(reader, exif.get(TAG_OFFSET_ORIGINAL)), defaultOffset) : null,
-          lat: coordinate(reader, gps, 1, 2, "S", 90),
-          lng: coordinate(reader, gps, 3, 4, "W", 180),
-        };
-      }
-      position += 2 + length;
-    }
+    const jpeg = jpegTiffOffset(view);
+    if (jpeg >= 0) return parseTiff(view, jpeg, defaultOffset);
+    const scanned = scannedTiffOffset(view);
+    if (scanned >= 0) return parseTiff(view, scanned, defaultOffset);
   } catch {
     // 壊れた EXIF は、無いものとして扱う
   }
   return EMPTY;
+}
+
+export type TakenAtSource = "exif" | "file" | "now";
+
+/** 食べた時刻の候補: 写真の撮影時刻(EXIF) → ファイルの更新日時 → いま、の順。
+ *  ファイルの日時は、未来・2日より前のものは使わない(コピーし直したファイルの日時など、撮った時刻と関係ないことがある)。 */
+export function pickTakenAt(exifTakenAt: string | null, fileLastModified: number | null, now: Date): { at: Date; source: TakenAtSource } {
+  if (exifTakenAt) {
+    const at = new Date(exifTakenAt);
+    if (!Number.isNaN(at.getTime()) && at.getTime() <= now.getTime() + 60_000) return { at, source: "exif" };
+  }
+  if (fileLastModified && fileLastModified <= now.getTime() + 60_000 && fileLastModified >= now.getTime() - 2 * 86_400_000) {
+    return { at: new Date(fileLastModified), source: "file" };
+  }
+  return { at: now, source: "now" };
 }

@@ -36,6 +36,7 @@
 | `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |
 | `DELETE /api/meals/:id`                   | 食事を消す（論理削除。写真は残る）。 |
 | `GET /api/meals/photos/:id`               | 食事の写真（R2は公開せず、この経路でだけ配る）。 |
+| `POST /api/meals/place-link`              | `{ text }`（地図リンクか、リンクを含む共有の文）から `{ url, name, lat, lng, resolved }`。Google マップの短縮リンクは、Google マップのホストの中だけ転送をたどって店名と位置を読む。他のサイトのリンクは取りに行かない。保存はしない。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
 | `GET /api/meals/pending`                  | **Service Tokenのみ**。Macの解析が、解析待ちの食事を取る（取った食事は解析中になり、30分戻らなければ解析待ちに戻る）。 |
 | `POST /api/meals/:id/analysis`            | **Service Tokenのみ**。Macの解析結果（`status: "ready"`と品目、または`"failed"`と理由）。画面で直した・確定した食事は409で上書きしない。 |

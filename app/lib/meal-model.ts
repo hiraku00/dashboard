@@ -32,6 +32,7 @@ export type MealView = {
   mealType: MealType;
   placeKind: PlaceKind;
   placeName: string;
+  placeUrl: string;
   status: MealStatus;
   error: string;
   note: string;
@@ -43,13 +44,15 @@ export type MealView = {
 export type MealsModel = {
   today: string;
   day: string;
-  /** 最近行った店の名前(新しい順。店の名前を入れるときの候補) */
-  recentPlaces: string[];
+  /** 最近行った店(新しい順)。名前と、最後に貼った地図リンク(無ければ空)。店を選ぶときの候補 */
+  recentPlaces: RecentPlace[];
   /** その日の食事(時刻順) */
   meals: MealView[];
   /** 解析待ち・解析中・確認待ち・失敗の食事(新しい順、日をまたいで) */
   inbox: MealView[];
 };
+
+export type RecentPlace = { name: string; url: string };
 
 export type MealRow = Record<string, unknown>;
 
@@ -93,6 +96,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     mealType: row.meal_type as MealType,
     placeKind: row.place_kind as PlaceKind,
     placeName: String(row.place_name ?? ""),
+    placeUrl: String(row.place_url ?? ""),
     status: row.status as MealStatus,
     error: String(row.error ?? ""),
     note: String(row.note ?? ""),

@@ -21,7 +21,7 @@ export const POST = route(async (request: Request) => {
   if (!form) return Response.json({ error: "multipart/form-dataで送ってください。" }, { status: 400 });
   const fields = normalizeMealFields({
     eatenAt: form.get("eatenAt"), mealType: form.get("mealType"), placeKind: form.get("placeKind"), placeName: form.get("placeName"),
-    note: form.get("note"), placeLat: form.get("placeLat"), placeLng: form.get("placeLng"),
+    placeUrl: form.get("placeUrl"), note: form.get("note"), placeLat: form.get("placeLat"), placeLng: form.get("placeLng"),
   });
   if (!fields.ok) return Response.json({ error: fields.error }, { status: 400 });
   const files = form.getAll("photo").filter((entry): entry is File => typeof entry !== "string");

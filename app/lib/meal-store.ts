@@ -25,9 +25,9 @@ export async function createMeal(fields: MealFields, photos: PhotoUpload[]): Pro
     stored.push({ id: photoId, key, bytes: photo.bytes.byteLength, takenAt: photo.takenAt });
   }
   const statements = [
-    env.DB.prepare(`INSERT INTO meals (id,eaten_at,day,meal_type,place_kind,place_name,place_lat,place_lng,status,error,note,totals,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?, 'pending','',?,'{}',?,?)`)
-      .bind(id, fields.eatenAt, fields.day, fields.mealType, fields.placeKind, fields.placeName, fields.placeLat, fields.placeLng, fields.note, now, now),
+    env.DB.prepare(`INSERT INTO meals (id,eaten_at,day,meal_type,place_kind,place_name,place_url,place_lat,place_lng,status,error,note,totals,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?, 'pending','',?,'{}',?,?)`)
+      .bind(id, fields.eatenAt, fields.day, fields.mealType, fields.placeKind, fields.placeName, fields.placeUrl, fields.placeLat, fields.placeLng, fields.note, now, now),
     ...stored.map((photo, position) => env.DB.prepare("INSERT INTO meal_photos (id,meal_id,position,r2_key,content_type,bytes,taken_at) VALUES (?,?,?,?,'image/jpeg',?,?)")
       .bind(photo.id, id, position, photo.key, photo.bytes, photo.takenAt)),
   ];
@@ -123,7 +123,7 @@ export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<
   return "saved";
 }
 
-type Edit = { items: MealItemInput[]; confirm: boolean; fields: Pick<MealFields, "mealType" | "placeKind" | "placeName" | "note"> };
+type Edit = { items: MealItemInput[]; confirm: boolean; fields: Pick<MealFields, "eatenAt" | "day" | "mealType" | "placeKind" | "placeName" | "placeUrl" | "note"> };
 
 /** 画面で直した品目を保存する(confirm なら確定)。品目の栄養と食事の合計は、ここで掛け算し直す(クライアントの値は信用しない) */
 export async function saveEdits(id: string, edit: Edit): Promise<SaveResult> {
@@ -135,8 +135,10 @@ export async function saveEdits(id: string, edit: Edit): Promise<SaveResult> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM meal_items WHERE meal_id = ?").bind(id),
     ...statements,
-    env.DB.prepare("UPDATE meals SET status = ?, error = '', totals = ?, meal_type = ?, place_kind = ?, place_name = ?, note = ?, updated_at = ? WHERE id = ?")
-      .bind(edit.confirm ? "confirmed" : "ready", JSON.stringify(totals), edit.fields.mealType, edit.fields.placeKind, edit.fields.placeName, edit.fields.note, now, id),
+    env.DB.prepare(`UPDATE meals SET status = ?, error = '', totals = ?, eaten_at = ?, day = ?, meal_type = ?, place_kind = ?, place_name = ?, place_url = ?, note = ?, updated_at = ?
+      WHERE id = ?`)
+      .bind(edit.confirm ? "confirmed" : "ready", JSON.stringify(totals), edit.fields.eatenAt, edit.fields.day, edit.fields.mealType, edit.fields.placeKind,
+        edit.fields.placeName, edit.fields.placeUrl, edit.fields.note, now, id),
   ]);
   return "saved";
 }
@@ -162,10 +164,12 @@ export async function photoObject(id: string): Promise<{ key: string; contentTyp
 }
 
 /** 編集の前に、いまの食事の値(時刻・食事の種類・場所・メモ)を読む。部分的な更新を、いまの値に重ねるため */
-export async function currentMealFields(id: string): Promise<{ eatenAt: string; mealType: string; placeKind: string; placeName: string; note: string } | null> {
-  const row = await env.DB.prepare("SELECT eaten_at, meal_type, place_kind, place_name, note FROM meals WHERE id = ? AND deleted_at IS NULL")
+export async function currentMealFields(id: string): Promise<{ eatenAt: string; mealType: string; placeKind: string; placeName: string; placeUrl: string; note: string } | null> {
+  const row = await env.DB.prepare("SELECT eaten_at, meal_type, place_kind, place_name, place_url, note FROM meals WHERE id = ? AND deleted_at IS NULL")
     .bind(id).first<Record<string, unknown>>();
-  return row ? { eatenAt: String(row.eaten_at), mealType: String(row.meal_type), placeKind: String(row.place_kind), placeName: String(row.place_name ?? ""), note: String(row.note ?? "") } : null;
+  return row
+    ? { eatenAt: String(row.eaten_at), mealType: String(row.meal_type), placeKind: String(row.place_kind), placeName: String(row.place_name ?? ""), placeUrl: String(row.place_url ?? ""), note: String(row.note ?? "") }
+    : null;
 }
 
 const FOOD_COLUMNS = ["kcal", "protein", "fat", "carbs", "sugar", "fiber", "salt", "vit_a", "vit_b1", "vit_b2", "vit_b6", "vit_b12", "vit_c", "vit_d", "vit_e", "potassium", "calcium", "magnesium", "iron"] as const;

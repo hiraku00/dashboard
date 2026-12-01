@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -433,7 +433,7 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       id TEXT PRIMARY KEY, eaten_at TEXT NOT NULL, day TEXT NOT NULL,
       meal_type TEXT NOT NULL CHECK(meal_type IN ('breakfast','lunch','dinner','snack')),
       place_kind TEXT NOT NULL DEFAULT 'home' CHECK(place_kind IN ('home','out')),
-      place_name TEXT NOT NULL DEFAULT '', place_lat REAL, place_lng REAL,
+      place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', place_lat REAL, place_lng REAL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','analyzing','ready','failed','confirmed')),
       error TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', totals TEXT NOT NULL DEFAULT '{}', claimed_at TEXT,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
@@ -467,6 +467,8 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       source TEXT NOT NULL DEFAULT 'mext'
     )`),
   ]);
+  // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。
+  await env.DB.prepare("ALTER TABLE meals ADD COLUMN place_url TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 15: 放送情報の自動入力で読めなかった理由(migrations/0019_openchat_autofill_error.sql)。
   await env.DB.prepare("ALTER TABLE openchat_note_meta ADD COLUMN autofill_error TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 10: 手で直した本文は同期で上書きしない(migrations/0014_openchat_body_edited.sql)。
