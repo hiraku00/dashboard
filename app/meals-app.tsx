@@ -498,7 +498,6 @@ function ItemsTable({ items, disabled, onChange, onRemove }: { items: EditItem[]
                 <input type="text" aria-label="名前" value={item.name} maxLength={100} disabled={disabled} onChange={(event) => onChange(index, { name: event.target.value })} />
                 {item.nameTh ? <small>{item.nameTh}</small> : null}
                 {item.portionNote ? <small>{item.portionNote}</small> : null}
-                {item.source === "my_food" && item.detail.dishRef ? <small className="ml-dish-tag">{item.detail.dishRef}{item.detail.observations ? `(${item.detail.observations})` : ""}</small> : null}
                 {item.detail.eatenRatio < 1 ? <small className="ml-eaten">食べた割合 {Math.round(item.detail.eatenRatio * 100)}%</small> : null}
                 {item.detail.flags.length ? <small className="ml-flag" role="note">⚠ 要確認: {item.detail.flags.join(" / ")}</small> : null}
                 {item.ingredients.length ? <small>{item.ingredients.map((ingredient) => `${ingredient.label} ${Math.round(ingredient.grams)}g`).join("、")}</small> : null}

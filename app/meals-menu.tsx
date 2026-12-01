@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
 import { MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
-import { bangkokLocal, bangkokLocalToIso, expandMenu, pickVariant, type CustomFoodView, type DishView, type ExpandedItem, type MealsModel, type MenuItemView, type MenuPartView, type MenuView } from "./lib/meal-model";
+import { bangkokLocal, bangkokLocalToIso, type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
 import { NUTRIENTS, scaleNutrients, sumNutrients, type Nutrients } from "./lib/meal-nutrients";
 import { Chips, CustomFoodForm, FoodPicker, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
 
@@ -88,22 +88,11 @@ const unitFields = (unit: MenuItemView["unit"]) => (unit ? { unitName: unit.name
 
 const fromHit = (hit: FoodHit): MenuItemView => ({ foodCode: hit.foodCode, label: hit.name, grams: 100, per100: hit.per100! });
 
-/** 料理の作り方を選ぶチップ(例: 塩+料理酒 / 塩麹のみ) */
-function VariantChips({ dish, selected, disabled, onPick }: { dish: DishView; selected: string; disabled?: boolean; onPick: (variantId: string) => void }) {
-  return (
-    <div className="mp-chips ml-variants" role="group" aria-label={`${dish.name}の作り方`}>
-      {dish.variants.map((variant) => (
-        <button key={variant.id} type="button" className={variant.id === selected ? "is-current" : undefined} aria-pressed={variant.id === selected} disabled={disabled} onClick={() => onPick(variant.id)}>{variant.name}</button>
-      ))}
-    </div>
-  );
-}
-
 /* ───────── 記録タブ: メニューを選んで記録 ───────── */
 
-type Row = ExpandedItem & { key: string };
+type Row = MenuItemView & { key: string };
 
-const withKeys = (items: ExpandedItem[]): Row[] => items.map((item) => ({ ...item, key: crypto.randomUUID() }));
+const withKeys = (items: MenuItemView[]): Row[] => items.map((item) => ({ ...item, key: crypto.randomUUID() }));
 
 export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsModel; onSaved: () => void; onOpenManager: () => void }) {
   const nowLocal = () => bangkokLocal(new Date());
@@ -133,7 +122,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
     const local = nowLocal();
     const type = next.mealType || defaultMealType(hourOf(local));
     setMenuId(next.id);
-    setRows(withKeys(expandMenu(next, model.dishes)));
+    setRows(withKeys(next.items));
     setEatenAt(local);
     setMealType(type);
     setPlace({ kind: defaultPlaceKind(type), name: "", url: "", lat: null, lng: null });
@@ -142,20 +131,6 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
     setTimeSource(null);
     typeTouched.current = false;
     placeTouched.current = false;
-  }
-
-  /** 料理の作り方を替える: その料理の食材の行を、選んだ作り方の食材に入れ替える(位置は同じ。直したグラムは、その料理の分だけ戻る) */
-  function switchVariant(dishId: string, variantId: string) {
-    const dish = model.dishes.find((entry) => entry.id === dishId);
-    const variant = dish ? pickVariant(dish, variantId) : null;
-    if (!dish || !variant) return;
-    setRows((current) => {
-      const at = current.findIndex((row) => row.dishId === dishId);
-      const next = withKeys(variant.items.map((item) => ({ ...item, dishId: dish.id, group: dish.name, variantId: variant.id, variant: variant.name })));
-      const rest = current.filter((row) => row.dishId !== dishId);
-      rest.splice(at < 0 ? rest.length : at, 0, ...next);
-      return rest;
-    });
   }
 
   function reset() {
@@ -208,7 +183,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
       form.set("placeUrl", place.kind === "out" ? place.url : "");
       form.set("note", note);
       form.set("menuId", menu.id);
-      form.set("menuItems", JSON.stringify(rows.map((row) => ({ foodCode: row.foodCode, label: row.label, grams: row.grams, ...(row.group ? { group: row.group } : {}), ...(row.variant ? { variant: row.variant } : {}) }))));
+      form.set("menuItems", JSON.stringify(rows.map((row) => ({ foodCode: row.foodCode, label: row.label, grams: row.grams }))));
       photos.forEach((photo, index) => form.append("photo", photo.blob, `meal-${index + 1}.jpg`));
       const response = await fetch("/api/meals", { method: "POST", body: form });
       if (!response.ok) {
@@ -248,21 +223,9 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
         {menu ? (
           <>
             <ul className="ml-ings" aria-label={`${menu.name}の食材`}>
-              {rows.map((row, index) => {
-                const dish = row.dishId ? model.dishes.find((entry) => entry.id === row.dishId) : undefined;
-                const startsGroup = Boolean(row.dishId) && rows[index - 1]?.dishId !== row.dishId;
-                return (
-                  <li key={row.key} className="ml-ing-wrap">
-                    {startsGroup && dish ? (
-                      <div className="ml-ing-group">
-                        <strong>{dish.name}</strong>
-                        {dish.variants.length > 1 ? <VariantChips dish={dish} selected={row.variantId ?? ""} disabled={busy} onPick={(variantId) => switchVariant(dish.id, variantId)} /> : <span>{row.variant}</span>}
-                      </div>
-                    ) : null}
-                    <ul className="ml-ings-inner"><IngredientRow item={row} disabled={busy} onGrams={(grams) => setGrams(row.key, grams)} onRemove={() => removeRow(row.key)} /></ul>
-                  </li>
-                );
-              })}
+              {rows.map((row) => (
+                <IngredientRow key={row.key} item={row} disabled={busy} onGrams={(grams) => setGrams(row.key, grams)} onRemove={() => removeRow(row.key)} />
+              ))}
             </ul>
             {!rows.length ? <p className="dr-note">食材が無くなりました。下から足すか、メニューを選び直してください。</p> : null}
             <FoodPicker disabled={busy} onPick={(hit) => setRows((current) => [...current, { ...fromHit(hit), key: crypto.randomUUID() }])} placeholder="今日だけ足すもの(例: ゆで卵)" />
@@ -304,11 +267,9 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
   );
 }
 
-/* ───────── メニュータブ: メニュー・料理・自分の食品の管理 ───────── */
+/* ───────── メニュータブ: メニュー・自分の食品の管理 ───────── */
 
-type MenuEditing = { id: string | null; name: string; mealType: MealType | ""; parts: MenuPartView[] };
-type VariantEditing = { id: string; name: string; items: MenuItemView[] };
-type DishEditing = { id: string | null; name: string; variants: VariantEditing[]; active: number };
+type MenuEditing = { id: string | null; name: string; mealType: MealType | ""; items: MenuItemView[] };
 
 async function send(method: string, url: string, body: unknown, fallback: string): Promise<string | null> {
   try {
@@ -321,7 +282,6 @@ async function send(method: string, url: string, body: unknown, fallback: string
 
 export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
   const [editing, setEditing] = useState<MenuEditing | null>(null);
-  const [dish, setDish] = useState<DishEditing | null>(null);
   const [editingFood, setEditingFood] = useState<CustomFoodView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -340,41 +300,28 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
 
   const saveMenu = () => editing && run(() => send(editing.id ? "PUT" : "POST", editing.id ? `/api/meals/menus/${editing.id}` : "/api/meals/menus", {
     name: editing.name, mealType: editing.mealType,
-    items: editing.parts.map((part) => (part.kind === "dish" ? { kind: "dish", dishId: part.dishId, variantId: part.variantId } : { foodCode: part.foodCode, label: part.label, grams: part.grams, ...unitFields(part.unit) })),
+    items: editing.items.map((item) => ({ foodCode: item.foodCode, label: item.label, grams: item.grams, ...unitFields(item.unit) })),
   }, "保存できませんでした。"), () => setEditing(null));
-
-  const saveDish = () => dish && run(() => send(dish.id ? "PUT" : "POST", dish.id ? `/api/meals/dishes/${dish.id}` : "/api/meals/dishes", {
-    name: dish.name,
-    variants: dish.variants.map((variant) => ({ id: variant.id, name: variant.name, items: variant.items.map((item) => ({ foodCode: item.foodCode, label: item.label, grams: item.grams, ...unitFields(item.unit) })) })),
-  }, "保存できませんでした。"), () => setDish(null));
 
   const removeMenu = (menu: MenuView) => {
     if (window.confirm(`メニュー「${menu.name}」を消します。これまでの食事の記録は残ります。`)) void run(() => send("DELETE", `/api/meals/menus/${menu.id}`, undefined, "消せませんでした。"), () => {});
   };
-  const removeDish = (target: DishView) => {
-    if (window.confirm(`料理「${target.name}」を消します。メニューの中のこの料理は出なくなります。これまでの食事の記録は残ります。`)) void run(() => send("DELETE", `/api/meals/dishes/${target.id}`, undefined, "消せませんでした。"), () => {});
-  };
-
-  const activeVariant = dish ? dish.variants[dish.active] : null;
-  const patchVariant = (patch: Partial<VariantEditing>) => dish && setDish({ ...dish, variants: dish.variants.map((variant, at) => (at === dish.active ? { ...variant, ...patch } : variant)) });
-
   return (
     <div className="dr-stack">
-      <Panel title="マイメニュー" sub="よく食べる食事の定番セット。料理(作り方の違いをまとめたもの)や食材を組み合わせる">
+      <Panel title="マイメニュー" sub="よく食べる食事の定番セット。食材と量を並べる。記録のときに、食材ごとに量を直せる">
         <div className="ml-form">
           {model.menus.length ? (
             <ul className="ml-menu-list">
               {model.menus.map((menu) => {
-                const expanded = expandMenu(menu, model.dishes);
                 return (
                   <li key={menu.id}>
                     <div>
                       <strong>{menu.name}</strong>
-                      <span>{menu.mealType ? MEAL_TYPE_LABEL[menu.mealType] : "どの食事でも"}・{menu.parts.length}品・{Math.round(totalOf(expanded).kcal)}kcal{menu.useCount ? `・${menu.useCount}回` : ""}</span>
-                      <small>{menu.parts.map((part) => (part.kind === "dish" ? `【${model.dishes.find((entry) => entry.id === part.dishId)?.name ?? "(消えた料理)"}】` : `${part.label} ${part.grams}g`)).join("、")}</small>
+                      <span>{menu.mealType ? MEAL_TYPE_LABEL[menu.mealType] : "どの食事でも"}・{menu.items.length}品・{Math.round(totalOf(menu.items).kcal)}kcal{menu.useCount ? `・${menu.useCount}回` : ""}</span>
+                      <small>{menu.items.map((item) => `${item.label} ${item.grams}g`).join("、")}</small>
                     </div>
                     <span className="ml-menu-actions">
-                      <button type="button" className="table-action" disabled={busy} onClick={() => setEditing({ id: menu.id, name: menu.name, mealType: menu.mealType, parts: menu.parts.map((part) => ({ ...part })) })}>直す</button>
+                      <button type="button" className="table-action" disabled={busy} onClick={() => setEditing({ id: menu.id, name: menu.name, mealType: menu.mealType, items: menu.items.map((item) => ({ ...item })) })}>直す</button>
                       <button type="button" className="table-action danger" disabled={busy} onClick={() => removeMenu(menu)}>消す</button>
                     </span>
                   </li>
@@ -382,7 +329,7 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
               })}
             </ul>
           ) : <p className="dr-note">まだメニューがありません。下の「新しいメニュー」から作ります。確定した食事のカードの「マイメニューに保存」からも作れます。</p>}
-          {!editing ? <button type="button" className="add-button" onClick={() => setEditing({ id: null, name: "", mealType: "", parts: [] })}>＋ 新しいメニュー</button> : null}
+          {!editing ? <button type="button" className="add-button" onClick={() => setEditing({ id: null, name: "", mealType: "", items: [] })}>＋ 新しいメニュー</button> : null}
         </div>
       </Panel>
 
@@ -398,102 +345,20 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
                 onChange={(mealType) => setEditing({ ...editing, mealType })} />
             </div>
             <ul className="ml-ings" aria-label="メニューの中身">
-              {editing.parts.map((part, index) => {
-                const remove = () => setEditing({ ...editing, parts: editing.parts.filter((_, at) => at !== index) });
-                if (part.kind === "food") {
-                  return <li key={`${part.foodCode}-${index}`} className="ml-ing-wrap"><ul className="ml-ings-inner"><IngredientRow item={part} disabled={busy}
-                    onGrams={(grams) => setEditing({ ...editing, parts: editing.parts.map((entry, at) => (at === index && entry.kind === "food" ? { ...entry, grams } : entry)) })}
-                    onUnit={(unit) => setEditing({ ...editing, parts: editing.parts.map((entry, at) => (at === index && entry.kind === "food" ? { ...entry, unit } : entry)) })} onRemove={remove} /></ul></li>;
-                }
-                const target = model.dishes.find((entry) => entry.id === part.dishId);
-                return (
-                  <li key={`dish-${part.dishId}`} className="ml-ing-wrap">
-                    <div className="ml-ing-group">
-                      <strong>【料理】{target?.name ?? "(消えた料理)"}</strong>
-                      {target ? <VariantChips dish={target} selected={pickVariant(target, part.variantId)?.id ?? ""} disabled={busy} onPick={(variantId) => setEditing({ ...editing, parts: editing.parts.map((entry, at) => (at === index ? { ...part, variantId } : entry)) })} /> : null}
-                      <button type="button" className="ml-ing-remove" aria-label={`${target?.name ?? "料理"}を外す`} disabled={busy} onClick={remove}>✕</button>
-                    </div>
-                  </li>
-                );
-              })}
+              {editing.items.map((item, index) => (
+                <IngredientRow key={`${item.foodCode}-${index}`} item={item} disabled={busy}
+                  onGrams={(grams) => setEditing({ ...editing, items: editing.items.map((entry, at) => (at === index ? { ...entry, grams } : entry)) })}
+                  onUnit={(unit) => setEditing({ ...editing, items: editing.items.map((entry, at) => (at === index ? { ...entry, unit } : entry)) })}
+                  onRemove={() => setEditing({ ...editing, items: editing.items.filter((_, at) => at !== index) })} />
+              ))}
             </ul>
-            {model.dishes.filter((entry) => !editing.parts.some((part) => part.kind === "dish" && part.dishId === entry.id)).length ? (
-              <div className="ml-add-dish" role="group" aria-label="料理を足す">
-                <span>料理を足す:</span>
-                {model.dishes.filter((entry) => !editing.parts.some((part) => part.kind === "dish" && part.dishId === entry.id)).map((entry) => (
-                  <button key={entry.id} type="button" disabled={busy} onClick={() => setEditing({ ...editing, parts: [...editing.parts, { kind: "dish", dishId: entry.id, variantId: entry.variants[0]?.id ?? "" }] })}>＋ {entry.name}</button>
-                ))}
-              </div>
-            ) : null}
-            <FoodPicker disabled={busy} onPick={(hit) => setEditing({ ...editing, parts: [...editing.parts, { kind: "food", ...fromHit(hit) }] })} placeholder="食材を探す(例: ブロッコリー、納豆)" />
-            {editing.parts.length ? <MacroLine totals={totalOf(expandMenu({ parts: editing.parts }, model.dishes))} /> : null}
+            <FoodPicker disabled={busy} onPick={(hit) => setEditing({ ...editing, items: [...editing.items, fromHit(hit)] })} placeholder="食材を探す(例: ブロッコリー、納豆)" />
+            {editing.items.length ? <MacroLine totals={totalOf(editing.items)} /> : null}
             {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
             <div className="ml-actions">
-              <button type="button" className="add-button" disabled={busy || !editing.name.trim() || !editing.parts.length} onClick={() => void saveMenu()}>{busy ? "保存中…" : "保存する"}</button>
+              <button type="button" className="add-button" disabled={busy || !editing.name.trim() || !editing.items.length} onClick={() => void saveMenu()}>{busy ? "保存中…" : "保存する"}</button>
               <button type="button" className="cancel-button" disabled={busy} onClick={() => { setEditing(null); setError(""); }}>やめる</button>
             </div>
-          </div>
-        </Panel>
-      ) : null}
-
-      <Panel title="料理" sub="同じ料理の作り方の違いをまとめる(例: 鶏むねの調理 = 塩+料理酒 / 塩麹のみ)。メニューに入れて、記録のときに作り方を選ぶ">
-        <div className="ml-form">
-          {model.dishes.length ? (
-            <ul className="ml-menu-list">
-              {model.dishes.map((entry) => (
-                <li key={entry.id}>
-                  <div>
-                    <strong>{entry.name}</strong>
-                    <span>作り方 {entry.variants.length}つ</span>
-                    <small>{entry.variants.map((variant) => `${variant.name}(${Math.round(totalOf(variant.items).kcal)}kcal)`).join(" / ")}</small>
-                  </div>
-                  <span className="ml-menu-actions">
-                    <button type="button" className="table-action" disabled={busy} onClick={() => setDish({ id: entry.id, name: entry.name, active: 0, variants: entry.variants.map((variant) => ({ ...variant, items: variant.items.map((item) => ({ ...item })) })) })}>直す</button>
-                    <button type="button" className="table-action danger" disabled={busy} onClick={() => removeDish(entry)}>消す</button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="dr-note">まだ料理がありません。同じ食材の作り方が日によって違うもの(下味・調味が違う など)を、ここにまとめます。</p>}
-          {!dish ? <button type="button" className="add-button" onClick={() => setDish({ id: null, name: "", active: 0, variants: [{ id: crypto.randomUUID(), name: "", items: [] }] })}>＋ 新しい料理</button> : null}
-        </div>
-      </Panel>
-
-      {dish && activeVariant ? (
-        <Panel title={dish.id ? "料理を直す" : "新しい料理"}>
-          <div className="ml-form">
-            <label className="ml-field">料理の名前
-              <input type="text" value={dish.name} maxLength={60} placeholder="例: 鶏むねの調理" disabled={busy} onChange={(event) => setDish({ ...dish, name: event.target.value })} />
-            </label>
-            <div className="ml-field">作り方
-              <div className="mp-chips ml-variants" role="group" aria-label="作り方">
-                {dish.variants.map((variant, at) => (
-                  <button key={variant.id} type="button" className={at === dish.active ? "is-current" : undefined} aria-pressed={at === dish.active} disabled={busy} onClick={() => setDish({ ...dish, active: at })}>{variant.name || "(名前なし)"}</button>
-                ))}
-                <button type="button" className="ml-menu-new" disabled={busy || dish.variants.length >= 8}
-                  onClick={() => setDish({ ...dish, active: dish.variants.length, variants: [...dish.variants, { id: crypto.randomUUID(), name: "", items: activeVariant.items.map((item) => ({ ...item })) }] })}>＋ 作り方を足す(いまのをコピー)</button>
-              </div>
-            </div>
-            <label className="ml-field">この作り方の名前
-              <input type="text" value={activeVariant.name} maxLength={40} placeholder="例: 塩+料理酒" disabled={busy} onChange={(event) => patchVariant({ name: event.target.value })} />
-            </label>
-            <ul className="ml-ings" aria-label="食材">
-              {activeVariant.items.map((item, index) => (
-                <li key={`${item.foodCode}-${index}`} className="ml-ing-wrap"><ul className="ml-ings-inner"><IngredientRow item={item} disabled={busy}
-                  onGrams={(grams) => patchVariant({ items: activeVariant.items.map((entry, at) => (at === index ? { ...entry, grams } : entry)) })}
-                  onUnit={(unit) => patchVariant({ items: activeVariant.items.map((entry, at) => (at === index ? { ...entry, unit } : entry)) })}
-                  onRemove={() => patchVariant({ items: activeVariant.items.filter((_, at) => at !== index) })} /></ul></li>
-              ))}
-            </ul>
-            <FoodPicker disabled={busy} onPick={(hit) => patchVariant({ items: [...activeVariant.items, fromHit(hit)] })} placeholder="食材を探す(例: 鶏むね、塩、料理酒、塩麹)" />
-            {activeVariant.items.length ? <MacroLine totals={totalOf(activeVariant.items)} /> : null}
-            {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
-            <div className="ml-actions">
-              <button type="button" className="add-button" disabled={busy || !dish.name.trim() || dish.variants.some((variant) => !variant.name.trim() || !variant.items.length)} onClick={() => void saveDish()}>{busy ? "保存中…" : "保存する"}</button>
-              {dish.variants.length > 1 ? <button type="button" className="cancel-button" disabled={busy} onClick={() => setDish({ ...dish, variants: dish.variants.filter((_, at) => at !== dish.active), active: 0 })}>この作り方を消す</button> : null}
-              <button type="button" className="cancel-button" disabled={busy} onClick={() => { setDish(null); setError(""); }}>やめる</button>
-            </div>
-            <p className="ml-hint">すべての作り方に、名前と食材が必要です。</p>
           </div>
         </Panel>
       ) : null}

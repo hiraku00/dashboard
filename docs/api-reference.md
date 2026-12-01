@@ -38,7 +38,6 @@
 | `GET /api/meals/photos/:id`               | 食事の写真（R2は公開せず、この経路でだけ配る）。 |
 | `POST /api/meals/place-link`              | `{ text }`（地図リンクか、リンクを含む共有の文）から `{ url, name, lat, lng, resolved }`。Google マップの短縮リンクは、Google マップのホストの中だけ転送をたどって店名と位置を読む。他のサイトのリンクは取りに行かない。保存はしない。 |
 | `POST /api/meals/menus`・`PUT`/`DELETE /api/meals/menus/:id` | マイメニュー（よく食べる食事の定番セット）の作成・入れ替え・削除。詳しくは [meal-my-menu.md](meal-my-menu.md)。 |
-| `POST /api/meals/dishes`・`PUT`/`DELETE /api/meals/dishes/:id` | 料理(同じ料理の作り方の違いをまとめたもの。例: 鶏むねの調理 = 塩+料理酒 / 塩麹のみ)の作成・入れ替え・削除。マイメニューの部品として使う。[meal-my-menu.md](meal-my-menu.md)。 |
 | `POST /api/meals/custom-foods`・`PUT /api/meals/custom-foods/:code` | 成分表に無い食品（ソース・包装食品）を、栄養表示の値（基準量あたり）から作る・直す。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
 | `GET /api/meals/pending`                  | **Service Tokenのみ**。Macの解析が、解析待ちの食事を取る（取った食事は解析中になり、30分戻らなければ解析待ちに戻る）。 |
