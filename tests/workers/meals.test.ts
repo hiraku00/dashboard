@@ -154,6 +154,60 @@ describe("the Mac analysis loop", () => {
   });
 });
 
+describe("the analysis's grounds and the memo", () => {
+  const DETAIL = { observations: "平皿にご飯と炒め物", portionBasis: "皿25cm、ご飯は1/3 → 約200g", alternatives: ["ガパオ(鶏)"], dishRef: "gapao_moo", eatenRatio: 0.5, cooking: "stir_fry", flags: ["量が多い"] };
+  const NOTES = { memoApplied: ["ご飯大盛りなので1.4倍にした"], assumptions: ["砂糖は5gと置いた"], questions: ["豚ですか、鶏ですか"] };
+
+  test("the notes, the grounds and the prompt version are stored and shown; saving by hand keeps the grounds", async () => {
+    const { body } = await record({ note: "ご飯大盛り" });
+    await claim();
+    const saved = await analysisPost(json("POST", { status: "ready", items: [{ ...GAPAO, detail: DETAIL }], notes: NOTES, promptVersion: "2", model: "m", seconds: 9, raw: "{}" }, SERVICE), context(body.id));
+    expect(saved.status).toBe(200);
+    expect(await env.DB.prepare("SELECT prompt_version FROM meal_analyses WHERE meal_id = ?").bind(body.id).first()).toEqual({ prompt_version: "2" });
+    const read = async () => {
+      const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+      return model.meals.find((meal: Json) => meal.id === body.id) as Json;
+    };
+    let meal = await read();
+    expect(meal.notes).toEqual(NOTES);
+    expect(meal.items[0].detail).toEqual(DETAIL);
+    // 画面で直して保存しても、根拠は(画面が送り返すので)残り、補足も残る
+    await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 300, source: "manual", detail: DETAIL }] }), context(body.id));
+    meal = await read();
+    expect(meal.items[0]).toMatchObject({ grams: 300, detail: DETAIL });
+    expect(meal.notes).toEqual(NOTES);
+    // 不正な根拠・補足は断る
+    expect((await analysisPost(json("POST", { status: "ready", items: [{ ...GAPAO, detail: { eatenRatio: 3 } }] }, SERVICE), context(body.id))).status).toBe(400);
+    expect((await analysisPost(json("POST", { status: "ready", items: [GAPAO], notes: { questions: "x" } }, SERVICE), context(body.id))).status).toBe(400);
+  });
+
+  test("an analysis without notes or detail still saves (older clients)", async () => {
+    const { body } = await record();
+    await claim();
+    expect((await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id))).status).toBe(200);
+    const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    const meal = model.meals.find((entry: Json) => entry.id === body.id) as Json;
+    expect(meal.notes).toEqual({ memoApplied: [], assumptions: [], questions: [] });
+    expect(meal.items[0].detail).toMatchObject({ eatenRatio: 1, flags: [] });
+  });
+
+  test("re-analysing with a memo rewrites the memo first, and the Mac gets the new memo", async () => {
+    const { body } = await record({ note: "辛め" });
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    const response = await mealPost(json("POST", { action: "reanalyze", note: "  辛め。\nご飯大盛り。半分残した  " }), context(body.id));
+    expect(response.status).toBe(200);
+    expect(await env.DB.prepare("SELECT status, note FROM meals WHERE id = ?").bind(body.id).first()).toEqual({ status: "pending", note: "辛め。 ご飯大盛り。半分残した" });
+    const claimed = await claim();
+    expect(claimed.find((meal) => meal.id === body.id)!.note).toBe("辛め。 ご飯大盛り。半分残した");
+    // メモを渡さない解析し直しは、メモをそのままにする。文字でないメモは断る
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect((await mealPost(json("POST", { action: "reanalyze" }), context(body.id))).status).toBe(200);
+    expect((await env.DB.prepare("SELECT note FROM meals WHERE id = ?").bind(body.id).first<{ note: string }>())!.note).toBe("辛め。 ご飯大盛り。半分残した");
+    expect((await mealPost(json("POST", { action: "reanalyze", note: 5 }), context(body.id))).status).toBe(400);
+  });
+});
+
 describe("past meals at the same place", () => {
   test("a confirmed meal at the shop is passed to the next analysis as a hint", async () => {
     const place = `ร้านทดสอบ${crypto.randomUUID().slice(0, 6)}`;

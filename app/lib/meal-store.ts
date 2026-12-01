@@ -4,7 +4,7 @@
 import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
 import { sumNutrients, scaleNutrients, type Nutrients } from "./meal-nutrients.ts";
-import type { FoodInput, MealFields, MealItemInput } from "./meal-input.ts";
+import type { AnalysisNotes, FoodInput, MealFields, MealItemInput } from "./meal-input.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
 const STALE_CLAIM_MS = 30 * 60_000;
@@ -77,10 +77,10 @@ export async function claimPendingMeals(limit: number): Promise<PendingMeal[]> {
 }
 
 const itemInsert = (mealId: string, position: number, item: MealItemInput, nutrients: Nutrients) =>
-  env.DB.prepare(`INSERT INTO meal_items (id,meal_id,position,name,name_th,grams,source,confidence,portion_note,per100,nutrients,ingredients)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+  env.DB.prepare(`INSERT INTO meal_items (id,meal_id,position,name,name_th,grams,source,confidence,portion_note,per100,nutrients,ingredients,detail)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .bind(crypto.randomUUID(), mealId, position, item.name, item.nameTh, item.grams, item.source, item.confidence, item.portionNote,
-      JSON.stringify(item.per100), JSON.stringify(nutrients), JSON.stringify(item.ingredients));
+      JSON.stringify(item.per100), JSON.stringify(nutrients), JSON.stringify(item.ingredients), JSON.stringify(item.detail));
 
 function itemStatements(mealId: string, items: MealItemInput[]) {
   const nutrients = items.map((item) => scaleNutrients(item.per100, item.grams));
@@ -95,8 +95,8 @@ async function existingStatus(id: string): Promise<string | null> {
 export type SaveResult = "saved" | "not_found" | "conflict";
 
 type AnalysisSave =
-  | { status: "ready"; items: MealItemInput[]; model: string; seconds: number | null; raw: string }
-  | { status: "failed"; error: string; model: string; seconds: number | null; raw: string };
+  | { status: "ready"; items: MealItemInput[]; notes: AnalysisNotes; promptVersion: string; model: string; seconds: number | null; raw: string }
+  | { status: "failed"; error: string; promptVersion: string; model: string; seconds: number | null; raw: string };
 
 /** Mac の解析結果を保存する。解析中(か解析待ち)の食事にだけ書く(確定済み・画面で直したものは上書きしない) */
 export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<SaveResult> {
@@ -104,8 +104,8 @@ export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<
   if (!status) return "not_found";
   if (status !== "analyzing" && status !== "pending") return "conflict";
   const now = new Date().toISOString();
-  const log = env.DB.prepare("INSERT INTO meal_analyses (id,meal_id,status,model,seconds,error,raw,created_at) VALUES (?,?,?,?,?,?,?,?)")
-    .bind(crypto.randomUUID(), id, analysis.status, analysis.model, analysis.seconds, analysis.status === "failed" ? analysis.error : "", analysis.raw, now);
+  const log = env.DB.prepare("INSERT INTO meal_analyses (id,meal_id,status,model,seconds,error,raw,prompt_version,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(), id, analysis.status, analysis.model, analysis.seconds, analysis.status === "failed" ? analysis.error : "", analysis.raw, analysis.promptVersion, now);
   if (analysis.status === "failed") {
     await env.DB.batch([
       env.DB.prepare("UPDATE meals SET status = 'failed', error = ?, claimed_at = NULL, updated_at = ? WHERE id = ?").bind(analysis.error, now, id),
@@ -117,7 +117,8 @@ export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<
   await env.DB.batch([
     env.DB.prepare("DELETE FROM meal_items WHERE meal_id = ?").bind(id),
     ...statements,
-    env.DB.prepare("UPDATE meals SET status = 'ready', error = '', totals = ?, claimed_at = NULL, updated_at = ? WHERE id = ?").bind(JSON.stringify(totals), now, id),
+    env.DB.prepare("UPDATE meals SET status = 'ready', error = '', totals = ?, analysis_notes = ?, claimed_at = NULL, updated_at = ? WHERE id = ?")
+      .bind(JSON.stringify(totals), JSON.stringify(analysis.notes), now, id),
     log,
   ]);
   return "saved";
@@ -143,10 +144,10 @@ export async function saveEdits(id: string, edit: Edit): Promise<SaveResult> {
   return "saved";
 }
 
-/** もう一度解析する(解析待ちに戻す。品目は、解析が終わるまで残す) */
-export async function requeueMeal(id: string): Promise<boolean> {
-  const result = await env.DB.prepare(`UPDATE meals SET status = 'pending', error = '', claimed_at = NULL, updated_at = ?
-    WHERE id = ? AND deleted_at IS NULL AND status IN ('failed','ready','confirmed')`).bind(new Date().toISOString(), id).run();
+/** もう一度解析する(解析待ちに戻す。品目は、解析が終わるまで残す)。note を渡すと、メモを書き換えてから解析し直す(メモを反映させたいとき) */
+export async function requeueMeal(id: string, note?: string): Promise<boolean> {
+  const result = await env.DB.prepare(`UPDATE meals SET status = 'pending', error = '', claimed_at = NULL, note = COALESCE(?, note), updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL AND status IN ('failed','ready','confirmed')`).bind(note ?? null, new Date().toISOString(), id).run();
   return Boolean(result.meta.changes);
 }
 

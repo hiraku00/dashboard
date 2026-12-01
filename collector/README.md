@@ -53,6 +53,9 @@ sh scripts/install_meals_launchd.sh                      # launchdに登録(成�
 python3 -m pytest tests/test_meals.py                    # テスト
 ```
 
+- 解析のプロンプトと参照データの設計は [docs/meal-analysis-prompt.md](../docs/meal-analysis-prompt.md)。`meals/prompt.py` を変えたら `PROMPT_VERSION` を上げます。Claudeには `--model opus --effort high` を渡します(`MEAL_MODEL` で変更可)。
+- 参照データ: `meals/reference/portion-guide.md`(量の見積もりの基準)と `dishes.tsv`(標準レシピ)を、解析のたびに作業フォルダへ置いてClaudeに引かせます。値は目安なので、実際の食事で外れた料理は直してください。
+- `python3 -m meals.analyze --local 写真.jpg --note "ご飯大盛り。半分残した"` で、メモ(解析のヒント)を付けて試せます。
 - 認証: Portalへは manage-asset と同じ Service Token(Keychain `manage-asset:portal-sync`)。Claudeは auto-daily-report と同じ長期トークン(Keychain `auto-daily-report-claude-oauth-token`)で、`ANTHROPIC_API_KEY` は外して呼びます(従量課金にならないように)。
 - Claudeに渡すツールは Read(写真)と Grep(成分表の一覧)だけです。書き込み・コマンド実行・Web・MCPは渡しません。
 - Macが寝ている間は解析が進みません(写真の保存・記録は、その場で済みます)。解析中のまま30分戻らない食事は、解析待ちに戻ります。

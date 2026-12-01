@@ -120,6 +120,75 @@ export function normalizeMealFields(raw: Record<string, unknown>, now = new Date
 
 export type Ingredient = { label: string; grams: number; foodCode: string | null };
 
+/** 料理ごとの根拠(Claude が書く。画面の「内容を見る」に出し、直すときの手がかりにする) */
+export type ItemDetail = {
+  /** 写真で見たこと(器・大きさの手がかり・調理の様子) */
+  observations: string;
+  /** 量の根拠(体積・個数・器との比) */
+  portionBasis: string;
+  /** 迷った候補の料理名 */
+  alternatives: string[];
+  /** 標準レシピ(dishes.tsv)の dish_id。無ければ "custom" か空 */
+  dishRef: string;
+  /** 食べた割合(0〜1) */
+  eatenRatio: number;
+  /** 調理法(none・stir_fry・pan_fry・deep_fry・boil・grill・raw) */
+  cooking: string;
+  /** コードの確認で付けた注意(「エネルギーが標準の範囲外」など) */
+  flags: string[];
+};
+
+export const EMPTY_DETAIL: ItemDetail = { observations: "", portionBasis: "", alternatives: [], dishRef: "", eatenRatio: 1, cooking: "", flags: [] };
+
+/** 解析全体の補足(メモの反映・置いた前提・本人に確かめたいこと) */
+export type AnalysisNotes = { memoApplied: string[]; assumptions: string[]; questions: string[] };
+
+export const EMPTY_NOTES: AnalysisNotes = { memoApplied: [], assumptions: [], questions: [] };
+
+const MAX_NOTE_LINES = 12;
+
+function lines(value: unknown, maxLines: number, maxChars: number): string[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const result: string[] = [];
+  for (const entry of value.slice(0, maxLines)) {
+    if (typeof entry !== "string") return null;
+    const line = entry.replace(/\s+/g, " ").trim().slice(0, maxChars);
+    if (line) result.push(line);
+  }
+  return result;
+}
+
+export function normalizeDetail(raw: unknown): ItemDetail | null {
+  if (raw === undefined || raw === null) return { ...EMPTY_DETAIL };
+  if (typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const alternatives = lines(record.alternatives, 5, 100);
+  const flags = lines(record.flags, 6, 200);
+  const ratio = record.eatenRatio;
+  if (!alternatives || !flags) return null;
+  if (ratio !== undefined && (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio < 0 || ratio > 1)) return null;
+  return {
+    observations: text(record.observations, 600),
+    portionBasis: text(record.portionBasis, 600),
+    alternatives,
+    dishRef: text(record.dishRef, 60),
+    eatenRatio: typeof ratio === "number" ? ratio : 1,
+    cooking: text(record.cooking, 20),
+    flags,
+  };
+}
+
+export function normalizeNotes(raw: unknown): AnalysisNotes | null {
+  if (raw === undefined || raw === null) return { ...EMPTY_NOTES };
+  if (typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const memoApplied = lines(record.memoApplied, MAX_NOTE_LINES, 300);
+  const assumptions = lines(record.assumptions, MAX_NOTE_LINES, 300);
+  const questions = lines(record.questions, 6, 200);
+  return memoApplied && assumptions && questions ? { memoApplied, assumptions, questions } : null;
+}
+
 export type MealItemInput = {
   name: string;
   nameTh: string;
@@ -129,6 +198,7 @@ export type MealItemInput = {
   portionNote: string;
   per100: Nutrients;
   ingredients: Ingredient[];
+  detail: ItemDetail;
 };
 
 function normalizeIngredients(raw: unknown): Ingredient[] | null {
@@ -165,6 +235,8 @@ export function normalizeItems(raw: unknown): { ok: true; items: MealItemInput[]
     if (!per100) return { ok: false, error: `${where}.per100は、栄養の値(0以上の数)のオブジェクトにしてください。` };
     const ingredients = normalizeIngredients(record.ingredients);
     if (!ingredients) return { ok: false, error: `${where}.ingredientsが正しくありません。` };
+    const detail = normalizeDetail(record.detail);
+    if (!detail) return { ok: false, error: `${where}.detailが正しくありません(eatenRatioは0〜1)。` };
     const confidence = record.confidence;
     items.push({
       name,
@@ -175,14 +247,15 @@ export function normalizeItems(raw: unknown): { ok: true; items: MealItemInput[]
       portionNote: text(record.portionNote, 200),
       per100,
       ingredients,
+      detail,
     });
   }
   return { ok: true, items };
 }
 
 export type AnalysisInput =
-  | { ok: true; status: "ready"; items: MealItemInput[]; model: string; seconds: number | null; raw: string }
-  | { ok: true; status: "failed"; error: string; model: string; seconds: number | null; raw: string };
+  | { ok: true; status: "ready"; items: MealItemInput[]; notes: AnalysisNotes; promptVersion: string; model: string; seconds: number | null; raw: string }
+  | { ok: true; status: "failed"; error: string; promptVersion: string; model: string; seconds: number | null; raw: string };
 
 /** Mac の解析結果({ status: "ready", items, model, seconds, raw } か { status: "failed", error })を検証する */
 export function normalizeAnalysis(raw: unknown): AnalysisInput | { ok: false; error: string } {
@@ -191,14 +264,17 @@ export function normalizeAnalysis(raw: unknown): AnalysisInput | { ok: false; er
   const model = text(body.model, 80);
   const seconds = typeof body.seconds === "number" && Number.isFinite(body.seconds) && body.seconds >= 0 ? body.seconds : null;
   const rawText = typeof body.raw === "string" ? body.raw.slice(0, MAX_RAW_CHARS) : "";
+  const promptVersion = text(body.promptVersion, 20);
   if (body.status === "failed") {
-    return { ok: true, status: "failed", error: text(body.error, 500) || "解析に失敗しました。", model, seconds, raw: rawText };
+    return { ok: true, status: "failed", error: text(body.error, 500) || "解析に失敗しました。", promptVersion, model, seconds, raw: rawText };
   }
   if (body.status !== "ready") return { ok: false, error: "statusは ready か failed です。" };
   const items = normalizeItems(body.items);
   if (!items.ok) return items;
-  if (!items.items.length) return { ok: true, status: "failed", error: "食べ物が見つかりませんでした。", model, seconds, raw: rawText };
-  return { ok: true, status: "ready", items: items.items, model, seconds, raw: rawText };
+  if (!items.items.length) return { ok: true, status: "failed", error: "食べ物が見つかりませんでした。", promptVersion, model, seconds, raw: rawText };
+  const notes = normalizeNotes(body.notes);
+  if (!notes) return { ok: false, error: "notesが正しくありません(memoApplied・assumptions・questions は文字列の配列)。" };
+  return { ok: true, status: "ready", items: items.items, notes, promptVersion, model, seconds, raw: rawText };
 }
 
 /** 成分表の取り込み(POST /api/meals/foods)の1件。キーは food_composition の列 */

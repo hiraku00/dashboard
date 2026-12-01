@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
+import shutil
 import sys
 import tempfile
 import time
@@ -18,15 +20,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+from .checks import apply_flags, check_dish, load_dishes
 from .claude_runner import ClaudeError, run_claude
 from .foods import load_csv, write_index
-from .nutrition import UnknownFood, compute_dish, unknown_codes
+from .nutrition import compute_dish, unknown_codes
 from .portal import Portal, PortalError
-from .prompt import SCHEMA, build_prompt
+from .prompt import PROMPT_VERSION, SCHEMA, build_prompt
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "meals"
 FOODS_CSV = DATA_DIR / "foods.csv"
 LOCK_FILE = DATA_DIR / "analyze.lock"
+REFERENCE_DIR = Path(__file__).resolve().parent / "reference"
+# 作業フォルダに置く参照データ(用途 → 元のファイル名)。ファイルが無ければ、プロンプトから外す
+REFERENCE_FILES = {"dishes": "dishes.tsv", "portion_guide": "portion-guide.md", "custom_foods": "custom-foods.tsv", "history": "history.tsv"}
 BANGKOK = timezone(timedelta(hours=7))
 MAX_GRAMS = 5000.0
 MAX_ATTEMPTS = 2
@@ -45,24 +51,55 @@ def local_time(iso: str) -> str:
         return iso
 
 
-def items_from(structured: dict, foods: dict[str, dict]) -> list[dict]:
-    """claude の結果の料理を、Portal の品目の形にする。使えない料理(量が0以下など)は外す。"""
-    items: list[dict] = []
+def build_items(structured: dict, foods: dict[str, dict]) -> list[tuple[dict, dict]]:
+    """claude の結果の料理を、(答えの料理, Portal の品目)の組にする。使えない料理(量が0以下など)は外す。"""
+    pairs: list[tuple[dict, dict]] = []
     for dish in structured.get("dishes", []):
-        ingredients = [i for i in dish.get("ingredients", []) if isinstance(i.get("grams"), (int, float)) and i["grams"] > 0]
+        ingredients = [dict(i) for i in dish.get("ingredients", []) if isinstance(i.get("grams"), (int, float)) and i["grams"] > 0]
         if not ingredients or not str(dish.get("name") or "").strip():
             continue
         for ingredient in ingredients:
             ingredient["grams"] = min(float(ingredient["grams"]), MAX_GRAMS)
-        item = compute_dish({**dish, "ingredients": ingredients}, foods)
+        clean = {**dish, "ingredients": ingredients}
+        item = compute_dish(clean, foods)
         item["grams"] = min(item["grams"], MAX_GRAMS)
-        items.append(item)
-    return items
+        pairs.append((clean, item))
+    return pairs
+
+
+def items_from(structured: dict, foods: dict[str, dict]) -> list[dict]:
+    return [item for _, item in build_items(structured, foods)]
+
+
+def _accepted_by_assumption(problem: str, dish: dict, assumptions: list[str]) -> bool:
+    """エネルギーが標準の範囲から外れる問題は、Claude が理由を assumptions に書いていれば受け入れる(料理名か dish_ref が出てくる行)。"""
+    if "から外れています" not in problem:
+        return False
+    keys = [k for k in (str(dish.get("name") or ""), str(dish.get("dish_ref") or "")) if k]
+    return any(any(key in line for key in keys) for line in assumptions)
+
+
+def _stage_reference_files(workdir: Path) -> dict[str, str]:
+    """参照データ(標準レシピ・量の基準・成分表に無い食材・本人の過去の記録)を作業フォルダに置く。置いたものの {用途: ファイル名}。
+    本人の記録(custom-foods.tsv・history.tsv)は data/meals/ にあれば、リポジトリの reference/ より優先する。"""
+    placed: dict[str, str] = {}
+    for key, name in REFERENCE_FILES.items():
+        for folder in (DATA_DIR, REFERENCE_DIR):
+            source = folder / name
+            if source.exists():
+                shutil.copyfile(source, workdir / name)
+                placed[key] = name
+                break
+    return placed
 
 
 def analyze_photos(photos: list[Path], meal: dict, foods: dict[str, dict], runner: Runner = run_claude, model: str | None = None,
                    log: Callable[[str], None] = lambda text: None) -> dict:
-    """写真(ファイル)と食事の情報から、Portal へ戻す本文({status, items, model, seconds, raw})を作る。"""
+    """写真(ファイル)と食事の情報から、Portal へ戻す本文({status, items, notes, promptVersion, model, seconds, raw})を作る。
+
+    claude の答えを、(1) 成分表に無い食品番号 (2) 量・油・標準レシピのエネルギーの範囲、で確かめ、問題があれば1回だけ聞き直す。
+    それでも直らなければ、成分表に無い番号は失敗にし、量などの問題は品目の注意(flags)にして保存する(確からしさを下げる)。
+    """
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="meal-") as tmp:
         workdir = Path(tmp)
@@ -72,26 +109,44 @@ def analyze_photos(photos: list[Path], meal: dict, foods: dict[str, dict], runne
             target.write_bytes(source.read_bytes())
             names.append(target.name)
         write_index(foods, workdir / "foods-index.tsv")
+        reference = _stage_reference_files(workdir)
+        dishes = load_dishes(workdir / "dishes.tsv")
         retry_note = ""
         structured: dict = {}
         used_model = ""
+        pairs: list[tuple[dict, dict]] = []
+        problems: dict[int, list[str]] = {}
         for attempt in range(MAX_ATTEMPTS):
-            prompt = build_prompt({**meal, "eatenAtLocal": local_time(meal.get("eatenAt", ""))}, names, "foods-index.tsv", retry_note)
+            prompt = build_prompt({**meal, "eatenAtLocal": local_time(meal.get("eatenAt", ""))}, names, "foods-index.tsv", reference, retry_note)
             structured, used_model = runner(prompt, SCHEMA, workdir, model)
             missing = unknown_codes(structured.get("dishes", []), foods)
-            if not missing:
+            pairs, problems = [], {}
+            if missing:
+                found = [f"food_code に、成分表(foods-index.tsv)に無い番号がありました: {', '.join(missing)}。Grep で一覧を引き直して、実在する番号に直してください。"]
+            else:
+                pairs = build_items(structured, foods)
+                assumptions = structured.get("assumptions") or []
+                for index, (dish, item) in enumerate(pairs):
+                    kept = [p for p in check_dish(dish, item, foods, dishes) if not _accepted_by_assumption(p, dish, assumptions)]
+                    if kept:
+                        problems[index] = kept
+                found = [p for kept in problems.values() for p in kept]
+            if not found:
                 break
-            log(f"成分表に無い食品番号: {', '.join(missing)}(試行 {attempt + 1}/{MAX_ATTEMPTS})")
-            retry_note = (f"food_code に、成分表(foods-index.tsv)に無い番号がありました: {', '.join(missing)}。"
-                          "Grep で一覧を引き直して、実在する番号に直してください。")
-        else:
-            raise AnalysisError(f"成分表に無い食品番号が直りませんでした: {', '.join(missing)}")
-    try:
-        items = items_from(structured, foods)
-    except UnknownFood as exc:  # 取り除かれた材料が残っていた場合の保険
-        raise AnalysisError(str(exc)) from exc
-    return {"status": "ready", "items": items, "model": used_model, "seconds": round(time.monotonic() - started, 1),
-            "raw": json.dumps(structured, ensure_ascii=False)}
+            log(f"確認で見つかった問題 {len(found)}件(試行 {attempt + 1}/{MAX_ATTEMPTS}): {found[0][:80]}")
+            if attempt == MAX_ATTEMPTS - 1:
+                if missing:
+                    raise AnalysisError(f"成分表に無い食品番号が直りませんでした: {', '.join(missing)}")
+                break  # 量などの問題は、注意(flags)を付けて保存する
+            retry_note = "\n".join(f"- {p}" for p in found)
+    items = []
+    for index, (_, item) in enumerate(pairs):
+        apply_flags(item, problems.get(index, []))
+        item.pop("_kcal_made", None)
+        items.append(item)
+    notes = {key: [str(line) for line in (structured.get(source) or [])] for key, source in (("memoApplied", "memo_applied"), ("assumptions", "assumptions"), ("questions", "questions"))}
+    return {"status": "ready", "items": items, "notes": notes, "promptVersion": PROMPT_VERSION, "model": used_model,
+            "seconds": round(time.monotonic() - started, 1), "raw": json.dumps(structured, ensure_ascii=False)}
 
 
 def process_meal(portal: Portal, meal: dict, foods: dict[str, dict], runner: Runner = run_claude, model: str | None = None,
@@ -110,7 +165,7 @@ def process_meal(portal: Portal, meal: dict, foods: dict[str, dict], runner: Run
             body = analyze_photos(files, meal, foods, runner, model, log)
     except (ClaudeError, AnalysisError, PortalError, OSError) as exc:
         log(f"{meal['id']}: 解析できませんでした: {exc}")
-        body = {"status": "failed", "error": str(exc)[:500], "seconds": round(time.monotonic() - started, 1), "raw": ""}
+        body = {"status": "failed", "error": str(exc)[:500], "promptVersion": PROMPT_VERSION, "seconds": round(time.monotonic() - started, 1), "raw": ""}
     try:
         portal.post_json(f"/api/meals/{meal['id']}/analysis", body)
     except PortalError as exc:
@@ -133,10 +188,11 @@ def run_once(portal: Portal, foods: dict[str, dict], limit: int, runner: Runner 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="解析待ちの食事を、写真から解析して Portal へ戻します。")
     parser.add_argument("--limit", type=int, default=3, help="1回に解析する食事の数(既定3、最大5)")
-    parser.add_argument("--model", default=None, help="claude に渡すモデル(省略すると claude の既定)")
+    parser.add_argument("--model", default=os.environ.get("MEAL_MODEL", "opus"), help="claude に渡すモデル(既定 opus。環境変数 MEAL_MODEL でも指定できる)")
     parser.add_argument("--foods", default=str(FOODS_CSV), help="成分表の CSV(import_foods.py が作る)")
     parser.add_argument("--local", nargs="+", metavar="PHOTO", help="Portal を使わず、手元の写真を解析して結果を表示する")
     parser.add_argument("--place", default="", help="--local のときの店名(外食)")
+    parser.add_argument("--note", default="", help="--local のときのメモ(解析のヒント。画面のメモと同じ)")
     parser.add_argument("--type", default="lunch", choices=["breakfast", "lunch", "dinner", "snack"], help="--local のときの食事の種類")
     args = parser.parse_args(argv)
 
@@ -147,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     foods = load_csv(foods_path)
 
     if args.local:
-        meal = {"mealType": args.type, "placeKind": "out" if args.place else "home", "placeName": args.place,
+        meal = {"mealType": args.type, "placeKind": "out" if args.place else "home", "placeName": args.place, "note": args.note,
                 "eatenAt": datetime.now(timezone.utc).isoformat(), "pastItems": []}
         body = analyze_photos([Path(p) for p in args.local], meal, foods, model=args.model, log=print)
         print(json.dumps(body["items"], ensure_ascii=False, indent=2))

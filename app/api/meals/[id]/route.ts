@@ -6,7 +6,7 @@ import { route } from "@/app/lib/route";
 /** 画面で食事を直す。
  *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, eatenAt?, mealType?, placeKind?, placeName?, placeUrl?, note? }:
  *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
- *  POST { action: "reanalyze" }: もう一度解析する(解析待ちに戻す)。
+ *  POST { action: "reanalyze", note?: string }: もう一度解析する(解析待ちに戻す)。note があれば、メモを書き換えてから(メモを反映して)解析し直す。
  *  DELETE: 食事を消す(写真は残る)。 */
 type Context = { params: Promise<{ id: string }> };
 
@@ -44,10 +44,13 @@ export const PUT = route(async (request: Request, { params }: Context) => {
 export const POST = route(async (request: Request, { params }: Context) => {
   const { id } = await params;
   if (!isId(id)) return notFound();
-  const body = await request.json().catch(() => null) as { action?: unknown } | null;
+  const body = await request.json().catch(() => null) as { action?: unknown; note?: unknown } | null;
   if (body?.action !== "reanalyze") return Response.json({ error: "actionは reanalyze です。" }, { status: 400 });
+  if (body.note !== undefined && typeof body.note !== "string") return Response.json({ error: "noteは文字列にしてください。" }, { status: 400 });
   await ensureSchema({ seed: false });
-  if (!(await requeueMeal(id))) return Response.json({ error: "この食事は、いまは解析し直せません。" }, { status: 409 });
+  // メモを渡されたら、空白をまとめて300字までにして、書き換えてから解析し直す(メモを反映させたいとき)
+  const note = typeof body.note === "string" ? body.note.replace(/\s+/g, " ").trim().slice(0, 300) : undefined;
+  if (!(await requeueMeal(id, note))) return Response.json({ error: "この食事は、いまは解析し直せません。" }, { status: 409 });
   return Response.json({ ok: true, id, status: "pending" });
 });
 

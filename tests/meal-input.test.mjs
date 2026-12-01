@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields } from "../app/lib/meal-input.ts";
+import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeNotes } from "../app/lib/meal-input.ts";
 import { emptyNutrients } from "../app/lib/meal-nutrients.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
@@ -121,5 +121,39 @@ describe("normalizeFood", () => {
     expect(normalizeFood({ foodCode: "1", name: "", values: {} })).toBeNull();
     expect(normalizeFood({ foodCode: "1", name: "x", values: { kcal: -3 } })).toBeNull();
     expect(normalizeFood(null)).toBeNull();
+  });
+});
+
+describe("item detail (the analysis's grounds)", () => {
+  test("an item without detail gets an empty one", () => {
+    expect(normalizeItems([ITEM]).items[0].detail).toEqual({ observations: "", portionBasis: "", alternatives: [], dishRef: "", eatenRatio: 1, cooking: "", flags: [] });
+  });
+
+  test("keeps and tidies the grounds", () => {
+    const detail = normalizeDetail({ observations: "  平皿に\nご飯  ", portionBasis: "皿25cm → 約200g", alternatives: ["ガパオ(鶏)", " "], dishRef: "gapao_moo", eatenRatio: 0.5, cooking: "stir_fry", flags: ["量が多い"] });
+    expect(detail).toEqual({ observations: "平皿に ご飯", portionBasis: "皿25cm → 約200g", alternatives: ["ガパオ(鶏)"], dishRef: "gapao_moo", eatenRatio: 0.5, cooking: "stir_fry", flags: ["量が多い"] });
+  });
+
+  test.each([["a string", "x"], ["an array", []], ["a ratio over 1", { eatenRatio: 1.5 }], ["a negative ratio", { eatenRatio: -0.1 }], ["alternatives that are not text", { alternatives: [1] }]])("rejects %s", (_name, value) => {
+    expect(normalizeDetail(value)).toBeNull();
+    expect(normalizeItems([{ ...ITEM, detail: value }]).ok).toBe(false);
+  });
+});
+
+describe("analysis notes (memo applied, assumptions, questions)", () => {
+  test("defaults to empty lists and caps the number of questions", () => {
+    expect(normalizeNotes(undefined)).toEqual({ memoApplied: [], assumptions: [], questions: [] });
+    expect(normalizeNotes({ questions: ["a", "b", "c", "d", "e", "f", "g", "h"] }).questions).toHaveLength(6);
+  });
+
+  test("a ready result carries them, with the prompt version", () => {
+    const result = normalizeAnalysis({ status: "ready", items: [ITEM], promptVersion: "2", notes: { memoApplied: ["ご飯を1.4倍にした"], assumptions: ["砂糖5g"], questions: ["豚ですか"] } });
+    expect(result).toMatchObject({ ok: true, status: "ready", promptVersion: "2", notes: { memoApplied: ["ご飯を1.4倍にした"], assumptions: ["砂糖5g"], questions: ["豚ですか"] } });
+    expect(normalizeAnalysis({ status: "failed", promptVersion: "2" }).promptVersion).toBe("2");
+  });
+
+  test("badly shaped notes are refused", () => {
+    expect(normalizeAnalysis({ status: "ready", items: [ITEM], notes: { questions: "豚ですか" } }).ok).toBe(false);
+    expect(normalizeNotes([])).toBeNull();
   });
 });

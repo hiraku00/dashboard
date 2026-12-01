@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -433,7 +433,7 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       id TEXT PRIMARY KEY, eaten_at TEXT NOT NULL, day TEXT NOT NULL,
       meal_type TEXT NOT NULL CHECK(meal_type IN ('breakfast','lunch','dinner','snack')),
       place_kind TEXT NOT NULL DEFAULT 'home' CHECK(place_kind IN ('home','out')),
-      place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', place_lat REAL, place_lng REAL,
+      place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', analysis_notes TEXT NOT NULL DEFAULT '{}', place_lat REAL, place_lng REAL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','analyzing','ready','failed','confirmed')),
       error TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', totals TEXT NOT NULL DEFAULT '{}', claimed_at TEXT,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
@@ -449,12 +449,12 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       id TEXT PRIMARY KEY, meal_id TEXT NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL, name_th TEXT NOT NULL DEFAULT '',
       grams REAL NOT NULL,
       source TEXT NOT NULL DEFAULT 'estimate' CHECK(source IN ('label','official','my_food','estimate','manual')),
-      confidence REAL, portion_note TEXT NOT NULL DEFAULT '', per100 TEXT NOT NULL, nutrients TEXT NOT NULL, ingredients TEXT NOT NULL DEFAULT '[]'
+      confidence REAL, portion_note TEXT NOT NULL DEFAULT '', per100 TEXT NOT NULL, nutrients TEXT NOT NULL, ingredients TEXT NOT NULL DEFAULT '[]', detail TEXT NOT NULL DEFAULT '{}'
     )`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS meal_items_meal_idx ON meal_items(meal_id, position)"),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS meal_analyses (
       id TEXT PRIMARY KEY, meal_id TEXT NOT NULL, status TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', seconds REAL,
-      error TEXT NOT NULL DEFAULT '', raw TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+      error TEXT NOT NULL DEFAULT '', raw TEXT NOT NULL DEFAULT '', prompt_version TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
     )`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS meal_analyses_meal_idx ON meal_analyses(meal_id, created_at)"),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS food_composition (
@@ -469,6 +469,10 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   ]);
   // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。
   await env.DB.prepare("ALTER TABLE meals ADD COLUMN place_url TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+  // Schema version 30: 食事の解析の補足(migrations/0031_meal_analysis_notes.sql、docs/meal-analysis-prompt.md)。
+  await env.DB.prepare("ALTER TABLE meals ADD COLUMN analysis_notes TEXT NOT NULL DEFAULT '{}'").run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE meal_items ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'").run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE meal_analyses ADD COLUMN prompt_version TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 15: 放送情報の自動入力で読めなかった理由(migrations/0019_openchat_autofill_error.sql)。
   await env.DB.prepare("ALTER TABLE openchat_note_meta ADD COLUMN autofill_error TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 10: 手で直した本文は同期で上書きしない(migrations/0014_openchat_body_edited.sql)。

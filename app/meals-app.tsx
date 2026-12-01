@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
-import { ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind } from "./lib/meal-input";
+import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind } from "./lib/meal-input";
 import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, dayTotals, itemNutrients, itemTotals, shiftDay, timeLabel, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { weekdayLabel } from "./lib/daily-report-summary";
@@ -364,9 +364,12 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
             onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
         </section>
 
-        <label className="ml-field">メモ(あれば)
-          <input type="text" value={note} maxLength={300} placeholder="例: 辛め、半分残した" disabled={busy} onChange={(event) => setNote(event.target.value)} />
-        </label>
+        <section className="ml-section" aria-label="メモ">
+          <h3>メモ(解析のヒント)</h3>
+          <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="例: ご飯大盛り。半分残した。タイティー(甘い)1杯" disabled={busy} onChange={(event) => setNote(event.target.value)} />
+          <MemoExamples note={note} disabled={busy} onChange={setNote} />
+          <p className="ml-hint">メモは写真より優先して解析に使います。量・食べ残し・材料(鶏、砂糖なし)・写っていない飲み物を書くと正確になります。</p>
+        </section>
 
         {message ? <p className={message.kind === "error" ? "notice ml-notice is-error" : "notice ml-notice"} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}
         <button type="button" className="add-button ml-submit" disabled={!photos.length || busy || reading} onClick={() => void submit()}>
@@ -455,6 +458,7 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
   const [dirty, setDirty] = useState(false);
   const [open, setOpen] = useState(meal.status === "ready" || meal.status === "failed");
   const [editWhen, setEditWhen] = useState(false);
+  const [memo, setMemo] = useState(meal.note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const editable = meal.status === "ready" || meal.status === "failed" || meal.status === "confirmed";
@@ -501,10 +505,15 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
       placeKind: place.kind,
       placeName: place.kind === "out" ? place.name : "",
       placeUrl: place.kind === "out" ? place.url : "",
-      items: items.map((item) => ({ name: item.name, nameTh: item.nameTh, grams: item.grams, source: item.source, confidence: item.confidence, portionNote: item.portionNote, per100: item.per100, ingredients: item.ingredients })),
+      items: items.map((item) => ({ name: item.name, nameTh: item.nameTh, grams: item.grams, source: item.source, confidence: item.confidence, portionNote: item.portionNote, per100: item.per100, ingredients: item.ingredients, detail: item.detail })),
     }),
   }, "保存できませんでした。");
   const reanalyze = () => request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze" }) }, "解析し直せませんでした。");
+  // メモを書き換えて、それを反映して解析し直す(直した品目は解析のやり直しで置き換わる)
+  const reanalyzeWithMemo = () => {
+    if (dirty && !window.confirm("直した品目は、解析のやり直しで置き換わります。メモを反映して解析し直しますか？")) return;
+    void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze", note: memo }) }, "解析し直せませんでした。");
+  };
   const discard = () => {
     if (window.confirm("この食事を消します。元には戻せません。")) void request(`/api/meals/${meal.id}`, { method: "DELETE" }, "消せませんでした。");
   };
@@ -533,6 +542,13 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
 
       {waiting ? <p className="dr-note">{meal.status === "pending" ? "Mac の解析を待っています(Mac が起きているとき、数分以内に進みます)。" : "解析しています…"}</p> : null}
       {meal.status === "failed" ? <p className="notice ml-notice is-error" role="alert">{meal.error || "解析できませんでした。"}</p> : null}
+      {meal.status === "ready" && meal.notes.questions.length ? (
+        <div className="ml-questions" role="note">
+          <strong>確かめたいこと</strong>
+          <ul>{meal.notes.questions.map((question) => <li key={question}>{question}</li>)}</ul>
+          <span>答えをメモに書いて「メモを反映して解析し直す」を押してください</span>
+        </div>
+      ) : null}
 
       {editable ? (
         <>
@@ -542,6 +558,14 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
               <ItemsTable items={items} disabled={busy} onChange={change} onRemove={remove} />
               <FoodSearch disabled={busy} onAdd={add} />
               <TotalsTable totals={totals} compact />
+              <AnalysisNotes meal={meal} />
+              <div className="ml-memo-edit">
+                <label className="ml-field">メモ(解析のヒント)
+                  <input type="text" value={memo} maxLength={300} placeholder="例: ご飯大盛り。半分残した" disabled={busy} onChange={(event) => setMemo(event.target.value)} />
+                </label>
+                <MemoExamples note={memo} disabled={busy} onChange={setMemo} />
+                <button type="button" className="secondary-button" disabled={busy || memo.trim() === meal.note.trim()} onClick={reanalyzeWithMemo}>メモを反映して解析し直す</button>
+              </div>
               <button type="button" className="ml-toggle" aria-expanded={editWhen} onClick={() => setEditWhen((value) => !value)}>{editWhen ? "時刻・場所を閉じる" : "時刻・場所を直す"}</button>
               {editWhen ? (
                 <div className="ml-when-edit">
@@ -586,6 +610,8 @@ function ItemsTable({ items, disabled, onChange, onRemove }: { items: EditItem[]
                 <input type="text" aria-label="名前" value={item.name} maxLength={100} disabled={disabled} onChange={(event) => onChange(index, { name: event.target.value })} />
                 {item.nameTh ? <small>{item.nameTh}</small> : null}
                 {item.portionNote ? <small>{item.portionNote}</small> : null}
+                {item.detail.eatenRatio < 1 ? <small className="ml-eaten">食べた割合 {Math.round(item.detail.eatenRatio * 100)}%</small> : null}
+                {item.detail.flags.length ? <small className="ml-flag" role="note">⚠ 要確認: {item.detail.flags.join(" / ")}</small> : null}
                 {item.ingredients.length ? <small>{item.ingredients.map((ingredient) => `${ingredient.label} ${Math.round(ingredient.grams)}g`).join("、")}</small> : null}
               </td>
               <td><input type="number" aria-label={`${item.name}の量(g)`} className="ml-grams" min={1} max={5000} step={5} value={item.grams} disabled={disabled}
@@ -625,7 +651,7 @@ function FoodSearch({ disabled, onAdd }: { disabled: boolean; onAdd: (item: Edit
   }
   function pick(hit: FoodHit) {
     if (!hit.per100) return;
-    onAdd({ id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }] });
+    onAdd({ id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }], detail: { ...EMPTY_DETAIL } });
     setHits(null);
     setTerm("");
   }
@@ -642,5 +668,50 @@ function FoodSearch({ disabled, onAdd }: { disabled: boolean; onAdd: (item: Edit
         ) : <p className="dr-note">見つかりませんでした。別の言い方でも探してみてください。</p>
       ) : null}
     </div>
+  );
+}
+
+/* ───────── メモの書き方の例と、解析の根拠 ───────── */
+
+/** メモの書き方の例。押すとメモの終わりに足す(同じものは足さない) */
+const MEMO_EXAMPLES = ["ご飯大盛り", "ご飯少なめ", "半分残した", "甘め", "砂糖なし", "油少なめ", "鶏", "豚", "エビ"];
+
+function MemoExamples({ note, disabled, onChange }: { note: string; disabled?: boolean; onChange: (next: string) => void }) {
+  return (
+    <div className="ml-examples" role="group" aria-label="メモの例">
+      {MEMO_EXAMPLES.filter((example) => !note.includes(example)).map((example) => (
+        <button key={example} type="button" disabled={disabled} onClick={() => onChange(note.trim() ? `${note.trim().replace(/[。.]$/, "")}。${example}`.slice(0, 300) : example)}>＋{example}</button>
+      ))}
+    </div>
+  );
+}
+
+/** 解析が書いた、メモの反映・置いた前提・料理ごとの量の根拠(「内容を見る」の中) */
+function AnalysisNotes({ meal }: { meal: MealView }) {
+  const withBasis = meal.items.filter((item) => item.detail.portionBasis || item.detail.observations || item.detail.alternatives.length);
+  if (!meal.notes.memoApplied.length && !meal.notes.assumptions.length && !withBasis.length) return null;
+  return (
+    <details className="ml-details ml-basis">
+      <summary>解析の根拠(メモの反映・置いた前提・量の見積もり)</summary>
+      {meal.note ? (
+        <div>
+          <h4>メモの反映</h4>
+          {meal.notes.memoApplied.length ? <ul>{meal.notes.memoApplied.map((line) => <li key={line}>{line}</li>)}</ul> : <p>メモ「{meal.note}」は、この解析では反映されたと書かれていません。「メモを反映して解析し直す」を試してください。</p>}
+        </div>
+      ) : null}
+      {meal.notes.assumptions.length ? <div><h4>置いた前提</h4><ul>{meal.notes.assumptions.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
+      {withBasis.length ? (
+        <div>
+          <h4>料理ごと</h4>
+          <ul>{withBasis.map((item) => (
+            <li key={item.id}><strong>{item.name}</strong>
+              {item.detail.observations ? <><br />見たこと: {item.detail.observations}</> : null}
+              {item.detail.portionBasis ? <><br />量の根拠: {item.detail.portionBasis}</> : null}
+              {item.detail.alternatives.length ? <><br />迷った候補: {item.detail.alternatives.join("、")}</> : null}
+            </li>
+          ))}</ul>
+        </div>
+      ) : null}
+    </details>
   );
 }
