@@ -62,6 +62,8 @@ export type MealFields = {
   mealType: MealType;
   placeKind: PlaceKind;
   placeName: string;
+  /** お店の地図リンク(http/https、500字まで)。家の食事は空 */
+  placeUrl: string;
   placeLat: number | null;
   placeLng: number | null;
   note: string;
@@ -75,6 +77,21 @@ function coordinate(value: unknown, limit: number): number | null {
   return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
 }
 
+/** 地図リンク: 空なら ""、http(s) の URL ならそのまま、それ以外(javascript: など・長すぎる)は null */
+export function normalizePlaceUrl(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 500) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 新しい食事のフォーム(撮った時刻・食事の種類・場所・メモ)を検証する */
 export function normalizeMealFields(raw: Record<string, unknown>, now = new Date()): { ok: true; fields: MealFields } | { ok: false; error: string } {
   const eatenAt = normalizeEatenAt(raw.eatenAt, now);
@@ -82,6 +99,8 @@ export function normalizeMealFields(raw: Record<string, unknown>, now = new Date
   if (!MEAL_TYPES.includes(raw.mealType as MealType)) return { ok: false, error: "mealTypeは breakfast・lunch・dinner・snack のどれかです。" };
   if (!PLACE_KINDS.includes(raw.placeKind as PlaceKind)) return { ok: false, error: "placeKindは home か out です。" };
   const placeKind = raw.placeKind as PlaceKind;
+  const placeUrl = placeKind === "home" ? "" : normalizePlaceUrl(raw.placeUrl);
+  if (placeUrl === null) return { ok: false, error: "placeUrlは、http(s)で始まる500字までのURLにしてください。" };
   return {
     ok: true,
     fields: {
@@ -91,6 +110,7 @@ export function normalizeMealFields(raw: Record<string, unknown>, now = new Date
       placeKind,
       // 家のときは店名を持たない(あとで外へ直しても、消えた店名が残らないように)
       placeName: placeKind === "home" ? "" : text(raw.placeName, 100),
+      placeUrl,
       placeLat: coordinate(raw.placeLat, 90),
       placeLng: coordinate(raw.placeLng, 180),
       note: text(raw.note, 300),

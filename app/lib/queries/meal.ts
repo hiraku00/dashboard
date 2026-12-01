@@ -8,7 +8,7 @@ import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
 
 const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
-const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, status, error, note";
+const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note";
 
 async function assemble(rows: MealRow[]): Promise<MealView[]> {
   if (!rows.length) return [];
@@ -30,8 +30,11 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
   const [dayRows, inboxRows, placeRows] = await env.DB.batch([
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE day = ? AND deleted_at IS NULL ORDER BY eaten_at`).bind(day),
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE status <> 'confirmed' AND deleted_at IS NULL ORDER BY eaten_at DESC LIMIT ?`).bind(INBOX_LIMIT),
-    env.DB.prepare(`SELECT place_name FROM meals WHERE place_kind = 'out' AND place_name <> '' AND deleted_at IS NULL
-      GROUP BY place_name ORDER BY MAX(eaten_at) DESC LIMIT ?`).bind(RECENT_PLACES_LIMIT),
+    // 店ごとに1行。地図リンクは、その店で最後に貼ったもの
+    env.DB.prepare(`SELECT m.place_name,
+        (SELECT r.place_url FROM meals r WHERE r.place_name = m.place_name AND r.place_url <> '' AND r.deleted_at IS NULL ORDER BY r.eaten_at DESC LIMIT 1) AS place_url
+      FROM meals m WHERE m.place_kind = 'out' AND m.place_name <> '' AND m.deleted_at IS NULL
+      GROUP BY m.place_name ORDER BY MAX(m.eaten_at) DESC LIMIT ?`).bind(RECENT_PLACES_LIMIT),
   ]);
   const dayList = (dayRows.results ?? []) as MealRow[];
   const inboxList = (inboxRows.results ?? []) as MealRow[];
@@ -42,7 +45,7 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
   return {
     today,
     day,
-    recentPlaces: ((placeRows.results ?? []) as MealRow[]).map((row) => String(row.place_name)),
+    recentPlaces: ((placeRows.results ?? []) as MealRow[]).map((row) => ({ name: String(row.place_name), url: String(row.place_url ?? "") })),
     meals: dayList.map((row) => byId.get(String(row.id))!),
     inbox: inboxList.map((row) => byId.get(String(row.id))!),
   };

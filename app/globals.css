@@ -1361,3 +1361,36 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .ml-details summary { cursor:pointer; padding:6px 0; color:var(--blue-strong); font-size:13px; font-weight:700; }
 .ml-details .ml-nutrient-grid { margin-top:6px; }
 @media (max-width:600px) { .ml-card-head { flex-wrap:wrap; } .ml-card-kcal { margin-left:auto; } .ml-search form { flex-wrap:wrap; } }
+/* 記録フォーム: 写真 → いつ → どこで → 記録する、の順に上から下へ。スマホで片手で押せる大きさ */
+.ml-dropzone { position:relative; display:grid; justify-items:center; gap:6px; padding:28px 18px; border:2px dashed rgba(10,132,255,.45); border-radius:16px; background:rgba(10,132,255,.05); color:var(--blue-strong); text-align:center; cursor:pointer; }
+.ml-dropzone:hover { background:var(--blue-soft); }
+.ml-dropzone strong { font-size:17px; }
+.ml-dropzone span:not(.ml-dropzone-icon) { max-width:420px; color:var(--muted); font-size:12px; line-height:1.6; }
+.ml-dropzone-icon { font-size:34px; line-height:1; }
+.ml-dropzone input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.ml-section { display:grid; gap:8px; padding-top:12px; border-top:1px solid var(--line); }
+.ml-section h3 { margin:0; color:var(--muted); font-size:12px; font-weight:750; letter-spacing:.06em; }
+.ml-when { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ml-when input { min-height:42px; border:1px solid var(--line-strong); border-radius:10px; background:#fff; padding:6px 10px; color:var(--ink); font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
+.ml-tz { color:var(--faint); font-size:12px; }
+.ml-time-note { margin:0; color:var(--good); font-size:12px; }
+.ml-time-note.is-file { color:var(--warning); }
+.ml-time-note.is-now { color:var(--warning); }
+.ml-place { display:grid; gap:10px; }
+.ml-place-out { display:grid; gap:8px; padding:12px; border-radius:12px; background:rgba(60,60,67,.035); }
+.ml-recent { display:flex; gap:6px; overflow-x:auto; padding-bottom:2px; scrollbar-width:thin; }
+.ml-recent button { flex:none; min-height:32px; border:1px solid var(--line-strong); border-radius:99px; background:#fff; padding:4px 12px; color:var(--ink); font-size:13px; font-weight:650; white-space:nowrap; }
+.ml-recent button:hover { background:var(--blue-soft); }
+.ml-recent button.is-current { border-color:var(--blue); background:var(--blue); color:#fff; }
+.ml-hint { color:var(--muted); font-size:11px; font-weight:400; line-height:1.5; }
+.ml-link-row { display:flex; gap:8px; }
+.ml-link-row input { flex:1; min-width:0; min-height:40px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; padding:6px 10px; color:var(--ink); font-size:16px; }
+.ml-link-row .secondary-button { flex:none; margin:0; }
+.ml-link-note { margin:0; color:var(--good); font-size:12px; }
+.ml-link-note.is-error { color:var(--danger); }
+.ml-submit { width:100%; min-height:48px; font-size:16px; }
+.ml-place-link { color:var(--blue-strong); font-weight:650; text-decoration:none; }
+.ml-place-link:hover { text-decoration:underline; }
+.ml-when-edit { display:grid; gap:10px; padding:12px; border-radius:12px; background:rgba(60,60,67,.035); }
+/* iPhone の Safari は16px未満の入力欄を押すと拡大するので、記録まわりの入力は16pxにそろえる */
+@media (max-width:600px) { .ml-field input[type="text"],.ml-search input[type="search"],.ml-items input { font-size:16px; } }

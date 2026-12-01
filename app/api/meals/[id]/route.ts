@@ -4,7 +4,7 @@ import { currentMealFields, deleteMeal, requeueMeal, saveEdits } from "@/app/lib
 import { route } from "@/app/lib/route";
 
 /** 画面で食事を直す。
- *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, mealType?, placeKind?, placeName?, note? }:
+ *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, eatenAt?, mealType?, placeKind?, placeName?, placeUrl?, note? }:
  *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
  *  POST { action: "reanalyze" }: もう一度解析する(解析待ちに戻す)。
  *  DELETE: 食事を消す(写真は残る)。 */
@@ -25,12 +25,13 @@ export const PUT = route(async (request: Request, { params }: Context) => {
   await ensureSchema({ seed: false });
   const current = await currentMealFields(id);
   if (!current) return notFound();
-  // 送られなかった項目は、いまの値のまま(時刻は変えない)
+  // 送られなかった項目は、いまの値のまま
   const fields = normalizeMealFields({
-    eatenAt: current.eatenAt,
+    eatenAt: body.eatenAt ?? current.eatenAt,
     mealType: body.mealType ?? current.mealType,
     placeKind: body.placeKind ?? current.placeKind,
     placeName: body.placeName ?? current.placeName,
+    placeUrl: body.placeUrl ?? current.placeUrl,
     note: body.note ?? current.note,
   });
   if (!fields.ok) return Response.json({ error: fields.error }, { status: 400 });

@@ -159,6 +159,17 @@ export const NHK_EPISODE_HTML = `<!doctype html><html><head><meta property="og:t
 
 export function mockOutboundResponse(request: Request): Response {
   const url = new URL(request.url);
+  // Google マップの短縮リンク(食事のお店の地図リンク、app/api/meals/place-link)。
+  // /shop は店のページへ、/evil は Google 以外へ、/loop は自分自身へ転送する
+  if (url.hostname === "maps.app.goo.gl") {
+    const targets: Record<string, string> = {
+      "/shop": "https://www.google.com/maps/place/%E0%B8%A3%E0%B9%89%E0%B8%B2%E0%B8%99%E0%B8%9B%E0%B9%89%E0%B8%B2+Gapao/@13.7563,100.5018,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d13.75631!4d100.50189?entry=ttu",
+      "/evil": "https://evil.example.net/internal",
+      "/loop": "https://maps.app.goo.gl/loop",
+    };
+    const target = targets[url.pathname];
+    return target ? new Response(null, { status: 302, headers: { location: target } }) : new Response("Not Found", { status: 404 });
+  }
   // www.web.nhk/tv/<once|thrice|always|gone…>/<一意な文字列>: flaky.example.org と同じ断り方で、NHK ONE の番組ページを返す
   // (放送情報の自動入力は、サイトが分かるリンクにしか動かないので、NHK ONE のホストで試す)。
   if (url.hostname === "www.web.nhk" && url.pathname.startsWith("/tv/")) {

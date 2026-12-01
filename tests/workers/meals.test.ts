@@ -7,6 +7,7 @@ import { DELETE as mealDelete, POST as mealPost, PUT as mealPut } from "@/app/ap
 import { POST as analysisPost } from "@/app/api/meals/[id]/analysis/route";
 import { GET as photoGet } from "@/app/api/meals/photos/[id]/route";
 import { GET as foodsGet, POST as foodsPost } from "@/app/api/meals/foods/route";
+import { POST as placeLinkPost } from "@/app/api/meals/place-link/route";
 import { emptyNutrients } from "@/app/lib/meal-nutrients";
 
 // 食事記録のAPI: 写真つきで記録 → Mac が取りに来る(Service Token だけ) → 解析結果を戻す → 画面で直して確定、の流れと、
@@ -174,6 +175,51 @@ describe("deleting a meal", () => {
     const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
     expect(model.meals.map((meal: Json) => meal.id)).not.toContain(body.id);
     expect((await photoGet(new Request("http://x"), context(photo!.id))).status).toBe(404);
+  });
+});
+
+describe("the shop's map link", () => {
+  const readLink = async (text: string) => {
+    const response = await placeLinkPost(json("POST", { text }));
+    return { status: response.status, body: (await response.json()) as Json };
+  };
+
+  test("follows a Google Maps short link and reads the shop name and pin", async () => {
+    const { status, body } = await readLink("https://maps.app.goo.gl/shop");
+    expect(status).toBe(200);
+    expect(body).toEqual({ url: "https://maps.app.goo.gl/shop", name: "ร้านป้า Gapao", lat: 13.75631, lng: 100.50189, resolved: true });
+  });
+
+  test("does not follow a redirect that leaves Google Maps, nor loop forever; keeps the link and the shared name", async () => {
+    expect((await readLink("ร้านลุง\nhttps://maps.app.goo.gl/evil")).body).toEqual({ url: "https://maps.app.goo.gl/evil", name: "ร้านลุง", lat: null, lng: null, resolved: false });
+    expect((await readLink("https://maps.app.goo.gl/loop")).body).toMatchObject({ resolved: false, name: null });
+  });
+
+  test("a link to another site is kept as is, without fetching it", async () => {
+    expect((await readLink("Wongnai の店ページ\nhttps://www.wongnai.com/restaurants/x")).body).toEqual({ url: "https://www.wongnai.com/restaurants/x", name: "Wongnai の店ページ", lat: null, lng: null, resolved: false });
+  });
+
+  test("text without a link is refused", async () => {
+    expect((await readLink("ร้านป้า")).status).toBe(400);
+  });
+
+  test("is stored with the meal, shown with it, offered with the recent shop, and can be changed later along with the time", async () => {
+    const place = `ร้านลิงก์${crypto.randomUUID().slice(0, 6)}`;
+    const { body } = await record({ placeName: place, placeUrl: "https://maps.app.goo.gl/shop" });
+    let model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    expect(model.meals.find((meal: Json) => meal.id === body.id).placeUrl).toBe("https://maps.app.goo.gl/shop");
+    expect(model.recentPlaces).toContainEqual({ name: place, url: "https://maps.app.goo.gl/shop" });
+    expect((await record({ placeUrl: "javascript:alert(1)" })).response.status).toBe(400);
+
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    // 時刻を前の日の夜に、場所を家に直す(家にすると、店名とリンクは消える)
+    const edited = await mealPut(json("PUT", { items: [GAPAO], eatenAt: "2026-11-30T20:00:00+07:00", mealType: "dinner", placeKind: "home" }), context(body.id));
+    expect(edited.status).toBe(200);
+    const row = await env.DB.prepare("SELECT eaten_at, day, meal_type, place_kind, place_name, place_url FROM meals WHERE id = ?").bind(body.id).first();
+    expect(row).toEqual({ eaten_at: "2026-11-30T13:00:00.000Z", day: "2026-11-30", meal_type: "dinner", place_kind: "home", place_name: "", place_url: "" });
+    model = (await (await listGet(new Request("http://x/api/meals?date=2026-11-30"))).json()) as Json;
+    expect(model.meals.map((meal: Json) => meal.id)).toContain(body.id);
   });
 });
 

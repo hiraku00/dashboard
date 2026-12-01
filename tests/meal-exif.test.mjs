@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { exifDateToIso, readExif } from "../app/lib/exif.ts";
+import { exifDateToIso, pickTakenAt, readExif } from "../app/lib/exif.ts";
 
-/** 撮影時刻・オフセット・GPS(13°45'30"N、100°30'0"E)だけを持つ、最小の JPEG(リトルエンディアンの EXIF) */
-function jpegWithExif({ date = "2026:12:01 12:34:56", offset = "+07:00", withGps = true, big = false } = {}) {
+/** 撮影時刻・オフセット・GPS(13°45'30"N、100°30'0"E)だけを持つ、最小の TIFF(EXIF の中身) */
+function tiffBytes({ date = "2026:12:01 12:34:56", offset = "+07:00", withGps = true, big = false } = {}) {
   const tiff = new ArrayBuffer(260);
   const view = new DataView(tiff);
   const little = !big;
@@ -32,7 +32,12 @@ function jpegWithExif({ date = "2026:12:01 12:34:56", offset = "+07:00", withGps
   ascii(142, offset);
   [[13, 1], [45, 1], [30, 1]].forEach(([n, d], index) => { u32(149 + index * 8, n); u32(153 + index * 8, d); });
   [[100, 1], [30, 1], [0, 1]].forEach(([n, d], index) => { u32(173 + index * 8, n); u32(177 + index * 8, d); });
+  return tiff;
+}
 
+/** その TIFF を APP1 に入れた、最小の JPEG */
+function jpegWithExif(options = {}) {
+  const tiff = tiffBytes(options);
   const header = new Uint8Array([0x45, 0x78, 0x69, 0x66, 0, 0]);
   const app1Length = 2 + header.length + tiff.byteLength;
   const bytes = new Uint8Array(2 + 2 + 2 + header.length + tiff.byteLength + 2);
@@ -72,6 +77,48 @@ describe("readExif", () => {
     expect(readExif(new ArrayBuffer(0))).toEqual(empty);
     expect(readExif(new TextEncoder().encode("not a jpeg").buffer)).toEqual(empty);
     expect(readExif(jpegWithExif().slice(0, 60))).toEqual(empty);
+  });
+});
+
+/** HEIC(iPhone)に見立てたファイル: 箱の見出しのあとに、EXIF の印("Exif\0\0")と TIFF が入っている */
+function heicWithExif(options = {}) {
+  const head = new TextEncoder().encode("\0\0\0\x18ftypheic\0\0\0\0mif1heic" + "x".repeat(200));
+  const tiff = new Uint8Array(tiffBytes(options));
+  const bytes = new Uint8Array(head.length + 10 + tiff.length);
+  bytes.set(head, 0);
+  bytes.set([0, 0, 0, 6, 0x45, 0x78, 0x69, 0x66, 0, 0], head.length);
+  bytes.set(tiff, head.length + 10);
+  return bytes.buffer;
+}
+
+describe("readExif on a HEIC file", () => {
+  test("finds the EXIF by its marker and reads the time and position", () => {
+    const info = readExif(heicWithExif());
+    expect(info.takenAt).toBe("2026-12-01T12:34:56+07:00");
+    expect(info.lat).toBeCloseTo(13.758333, 5);
+    expect(readExif(heicWithExif({ big: true })).takenAt).toBe("2026-12-01T12:34:56+07:00");
+  });
+
+  test("an Exif marker that is not followed by a TIFF header is ignored", () => {
+    const fake = new TextEncoder().encode("hello Exif\0\0 not a tiff header").buffer;
+    expect(readExif(fake)).toEqual({ takenAt: null, lat: null, lng: null });
+  });
+});
+
+describe("pickTakenAt", () => {
+  const NOW = new Date("2026-12-01T12:00:00+07:00");
+  test("prefers the photo's own capture time", () => {
+    expect(pickTakenAt("2026-12-01T11:20:00+07:00", NOW.getTime() - 1000, NOW)).toEqual({ at: new Date("2026-12-01T11:20:00+07:00"), source: "exif" });
+  });
+  test("falls back to the file's time, but not one from the future or days ago", () => {
+    const fileTime = NOW.getTime() - 40 * 60_000;
+    expect(pickTakenAt(null, fileTime, NOW)).toEqual({ at: new Date(fileTime), source: "file" });
+    expect(pickTakenAt(null, NOW.getTime() + 3600_000, NOW).source).toBe("now");
+    expect(pickTakenAt(null, NOW.getTime() - 3 * 86_400_000, NOW).source).toBe("now");
+    expect(pickTakenAt(null, null, NOW)).toEqual({ at: NOW, source: "now" });
+  });
+  test("a capture time in the future (a wrong camera clock) is not used", () => {
+    expect(pickTakenAt("2026-12-02T12:00:00+07:00", null, NOW).source).toBe("now");
   });
 });
 
