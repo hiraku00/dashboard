@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
@@ -10,7 +10,8 @@ import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABE
 import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, dayTotals, itemNutrients, itemTotals, shiftDay, timeLabel, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { weekdayLabel } from "./lib/daily-report-summary";
-import { Chips, FoodPicker, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
+import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
+import { NutrientRadar } from "./meals-radar";
 import { MenuManager, MenuRecorder } from "./meals-menu";
 
 /** /meals のワークスペース(docs/meal-log-design.md)。タブは「記録」(写真を足す・確認が要る食事)と「日別」(その日の食事と合計)。
@@ -69,11 +70,46 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
 
 /* ───────── 記録タブ ───────── */
 
-function LogTab({ model, onChanged, onOpenManager }: { model: MealsModel; onChanged: () => void; onOpenManager: () => void }) {
+type LogMode = "menu" | "photo";
+const LOG_MODES: { id: LogMode; label: string; hint: string }[] = [
+  { id: "menu", label: "マイメニュー", hint: "いつもの食事を選ぶ" },
+  { id: "photo", label: "写真", hint: "撮って、AIが読み取る" },
+];
+const LOG_MODE_KEY = "meals-log-mode";
+/** 前回選んだ方(保存できない環境・サーバー側の描画では null) */
+const readLogMode = (): LogMode | null => {
+  try {
+    const saved = window.localStorage.getItem(LOG_MODE_KEY);
+    return saved === "menu" || saved === "photo" ? saved : null;
+  } catch {
+    return null;
+  }
+};
+const subscribeLogMode = (notify: () => void) => {
+  window.addEventListener("storage", notify);
+  return () => window.removeEventListener("storage", notify);
+};
+
+/** 記録のしかたを、まず2択から選ぶ(マイメニュー か 写真)。選んだ方の入力だけを出す。前回選んだ方を覚える */
+export function LogTab({ model, onChanged, onOpenManager }: { model: MealsModel; onChanged: () => void; onOpenManager: () => void }) {
+  const remembered = useSyncExternalStore(subscribeLogMode, readLogMode, () => null);
+  const [chosen, setChosen] = useState<LogMode | null>(null);
+  const mode = chosen ?? remembered ?? (model.menus.length ? "menu" : "photo");
+  function choose(next: LogMode) {
+    setChosen(next);
+    try { window.localStorage.setItem(LOG_MODE_KEY, next); } catch { /* 覚えられなくても、そのまま使える */ }
+  }
   return (
     <div className="dr-stack">
-      <MenuRecorder model={model} onSaved={onChanged} onOpenManager={onOpenManager} />
-      <AddMealForm model={model} onSaved={onChanged} />
+      <div className="ml-mode" role="group" aria-label="記録のしかた">
+        {LOG_MODES.map((entry) => (
+          <button key={entry.id} type="button" className={mode === entry.id ? "is-current" : undefined} aria-pressed={mode === entry.id} onClick={() => choose(entry.id)}>
+            <strong>{entry.label}</strong><small>{entry.hint}</small>
+          </button>
+        ))}
+      </div>
+      <div hidden={mode !== "menu"}><MenuRecorder model={model} onSaved={onChanged} onOpenManager={onOpenManager} /></div>
+      <div hidden={mode !== "photo"}><AddMealForm model={model} onSaved={onChanged} /></div>
       <Panel title="確認が要る食事" sub={model.inbox.length ? `${model.inbox.length}件` : undefined}>
         {model.inbox.length ? (
           <div className="ml-cards">{model.inbox.map((meal) => <MealCard key={cardKey(meal)} meal={meal} recent={model.recentPlaces} showDay onChanged={onChanged} />)}</div>
@@ -218,35 +254,38 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
           <label className="ml-dropzone">
             <span className="ml-dropzone-icon" aria-hidden="true">📷</span>
             <strong>{reading ? "写真を読み込み中…" : "写真を撮る・選ぶ"}</strong>
-            <span>真上から1枚と斜めから1枚あると、量の見積もりが正確になります。包装の栄養表示があれば、それも撮ってください</span>
+            <span>真上と斜めの2枚あると正確です(包装の栄養表示も)</span>
             {photoInput}
           </label>
         )}
 
-        <section className="ml-section" aria-label="いつ">
-          <h3>いつ</h3>
-          <div className="ml-when">
-            <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy}
-              onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
-            <span className="ml-tz">バンコク時間</span>
-          </div>
-          {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
-          <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))}
-            onChange={(type) => { typeTouched.current = true; setMealType(type); if (!placeTouched.current) setPlace((current) => ({ ...current, kind: defaultPlaceKind(type) })); }} />
-        </section>
+        <input type="text" className="ml-memo-line" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(任意・解析のヒント): ご飯大盛り、半分残した など" disabled={busy} onChange={(event) => setNote(event.target.value)} />
 
-        <section className="ml-section" aria-label="どこで">
-          <h3>どこで</h3>
-          <PlaceFields key={placeKey} idPrefix="new" value={place} recent={model.recentPlaces} disabled={busy}
-            onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
-        </section>
+        <MoreDetails summary={whenSummary(eatenAt, mealType, place)}>
+          <section className="ml-section" aria-label="いつ">
+            <h3>いつ</h3>
+            <div className="ml-when">
+              <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy}
+                onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
+              <span className="ml-tz">バンコク時間</span>
+            </div>
+            {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
+            <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))}
+              onChange={(type) => { typeTouched.current = true; setMealType(type); if (!placeTouched.current) setPlace((current) => ({ ...current, kind: defaultPlaceKind(type) })); }} />
+          </section>
 
-        <section className="ml-section" aria-label="メモ">
-          <h3>メモ(解析のヒント)</h3>
-          <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="例: ご飯大盛り。半分残した。タイティー(甘い)1杯" disabled={busy} onChange={(event) => setNote(event.target.value)} />
-          <MemoExamples note={note} disabled={busy} onChange={setNote} />
-          <p className="ml-hint">メモは写真より優先して解析に使います。量・食べ残し・材料(鶏、砂糖なし)・写っていない飲み物を書くと正確になります。</p>
-        </section>
+          <section className="ml-section" aria-label="どこで">
+            <h3>どこで</h3>
+            <PlaceFields key={placeKey} idPrefix="new" value={place} recent={model.recentPlaces} disabled={busy}
+              onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
+          </section>
+
+          <section className="ml-section" aria-label="メモの書き方">
+            <h3>メモの書き方</h3>
+            <MemoExamples note={note} disabled={busy} onChange={setNote} />
+            <p className="ml-hint">メモは写真より優先して解析に使います。量・食べ残し・材料(鶏、砂糖なし)・写っていない飲み物を書くと正確になります。</p>
+          </section>
+        </MoreDetails>
 
         {message ? <p className={message.kind === "error" ? "notice ml-notice is-error" : "notice ml-notice"} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}
         <button type="button" className="add-button ml-submit" disabled={!photos.length || busy || reading} onClick={() => void submit()}>
@@ -259,7 +298,7 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
 
 /* ───────── 日別タブ ───────── */
 
-function DayTab({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
+export function DayTab({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
   const router = useRouter();
   const totals = dayTotals(model.meals);
   const counted = model.meals.filter(countsInTotals).length;
@@ -281,7 +320,7 @@ function DayTab({ model, onChanged }: { model: MealsModel; onChanged: () => void
         {model.day !== model.today ? <Link className="dr-current" href={mealsHref(model.today, "day")} prefetch={false}>今日へ</Link> : null}
       </div>
       <Panel title="この日の合計" sub={model.meals.length ? `${counted}食${pending ? `(解析前 ${pending}食は含まない)` : ""}` : undefined}>
-        {model.meals.length ? <TotalsTable totals={totals} /> : <p className="dr-note">この日の食事はまだありません。</p>}
+        {model.meals.length ? <><NutrientRadar totals={totals} /><TotalsTable totals={totals} /></> : <p className="dr-note">この日の食事はまだありません。</p>}
       </Panel>
       {model.meals.length ? (
         <Panel title="食事">
@@ -327,7 +366,7 @@ function PlaceLabel({ meal }: { meal: MealView }) {
     : <>🍽 {name}</>;
 }
 
-function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent: RecentPlace[]; showDay?: boolean; onChanged: () => void }) {
+export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent: RecentPlace[]; showDay?: boolean; onChanged: () => void }) {
   const [items, setItems] = useState<EditItem[]>(meal.items);
   const [eatenAt, setEatenAt] = useState(() => bangkokLocal(new Date(meal.eatenAt)));
   const [mealType, setMealType] = useState<MealType>(meal.mealType);
@@ -401,6 +440,11 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
       body: JSON.stringify({ name: name.trim(), mealType: meal.mealType, items: meal.items.map((item) => ({ foodCode: item.ingredients[0].foodCode, label: item.name, grams: item.grams })) }),
     }, "メニューに保存できませんでした。");
   };
+  // 判定用に複数撮った写真を、記録には1枚だけ残す(ほかは消える。元には戻せない)
+  const keepPhoto = (photoId: string, index: number) => {
+    if (!window.confirm(`写真${index + 1}だけを残して、ほかの${meal.photoIds.length - 1}枚を消します。元には戻せません。`)) return;
+    void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "keep_photo", photoId }) }, "写真を整理できませんでした。");
+  };
   const discard = () => {
     if (window.confirm("この食事を消します。元には戻せません。")) void request(`/api/meals/${meal.id}`, { method: "DELETE" }, "消せませんでした。");
   };
@@ -446,6 +490,20 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
               <FoodPicker disabled={busy} onPick={(hit) => add(itemFromFood(hit))} />
               <TotalsTable totals={totals} compact />
               <AnalysisNotes meal={meal} />
+              {meal.photoIds.length > 1 ? (
+                <div className="ml-keep-photo">
+                  <p>写真が{meal.photoIds.length}枚あります。記録には1枚で足りるときは、残す1枚を選んでください(ほかは消えて、元には戻せません)。</p>
+                  <div className="ml-keep-row">
+                    {meal.photoIds.map((id, index) => (
+                      <figure key={id}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/meals/photos/${id}`} alt={`写真${index + 1}`} loading="lazy" />
+                        <button type="button" className="secondary-button" disabled={busy} onClick={() => keepPhoto(id, index)}>この1枚だけ残す</button>
+                      </figure>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <div className="ml-memo-edit">
                 <label className="ml-field">メモ(解析のヒント)
                   <input type="text" value={memo} maxLength={300} placeholder="例: ご飯大盛り。半分残した" disabled={busy} onChange={(event) => setMemo(event.target.value)} />

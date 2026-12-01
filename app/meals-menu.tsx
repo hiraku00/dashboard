@@ -6,7 +6,7 @@ import { resizeToJpeg } from "./lib/image-resize";
 import { MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
 import { bangkokLocal, bangkokLocalToIso, type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
 import { NUTRIENTS, scaleNutrients, sumNutrients, type Nutrients } from "./lib/meal-nutrients";
-import { Chips, CustomFoodForm, FoodPicker, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
+import { Chips, CustomFoodForm, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
 
 /** マイメニュー(よく食べる食事の定番セット)と、料理(作り方の違いをまとめたもの)。
  *  記録タブでは、メニューを選んで、料理ごとに作り方を選び、その日のグラムだけ直して記録する(解析なし・すぐ確定)。
@@ -231,33 +231,35 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
             <FoodPicker disabled={busy} onPick={(hit) => setRows((current) => [...current, { ...fromHit(hit), key: crypto.randomUUID() }])} placeholder="今日だけ足すもの(例: ゆで卵)" />
             <MacroLine totals={totals} />
 
-            <section className="ml-section" aria-label="いつ">
-              <h3>いつ</h3>
-              <div className="ml-when">
-                <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
-                <span className="ml-tz">バンコク時間</span>
-              </div>
-              {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
-              <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={(type) => { typeTouched.current = true; setMealType(type); }} />
-            </section>
-            <section className="ml-section" aria-label="どこで">
-              <h3>どこで</h3>
-              <PlaceFields key={placeKey} idPrefix="menu" value={place} recent={model.recentPlaces} disabled={busy} onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
-            </section>
-            <section className="ml-section" aria-label="写真とメモ">
-              <h3>写真・メモ(任意)</h3>
-              <div className="ml-photos">
-                {photos.map((photo, index) => (
-                  <div key={photo.url} className="ml-photo">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={photo.url} alt={`写真${index + 1}`} />
-                    <button type="button" aria-label={`写真${index + 1}を外す`} disabled={busy} onClick={() => setPhotos((current) => { URL.revokeObjectURL(current[index].url); return current.filter((_, at) => at !== index); })}>×</button>
-                  </div>
-                ))}
-                {photos.length < MAX_PHOTOS ? <label className="ml-add-photo"><span aria-hidden="true">＋</span>写真<input ref={input} type="file" accept="image/*" multiple disabled={busy} onChange={(event) => void pickPhotos(event.target.files)} /></label> : null}
-              </div>
-              <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(例: 今日は鶏むねが小さめ)" disabled={busy} onChange={(event) => setNote(event.target.value)} />
-            </section>
+            <MoreDetails summary={whenSummary(eatenAt, mealType, place)}>
+              <section className="ml-section" aria-label="いつ">
+                <h3>いつ</h3>
+                <div className="ml-when">
+                  <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
+                  <span className="ml-tz">バンコク時間</span>
+                </div>
+                {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
+                <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={(type) => { typeTouched.current = true; setMealType(type); }} />
+              </section>
+              <section className="ml-section" aria-label="どこで">
+                <h3>どこで</h3>
+                <PlaceFields key={placeKey} idPrefix="menu" value={place} recent={model.recentPlaces} disabled={busy} onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
+              </section>
+              <section className="ml-section" aria-label="写真とメモ">
+                <h3>写真・メモ(任意)</h3>
+                <div className="ml-photos">
+                  {photos.map((photo, index) => (
+                    <div key={photo.url} className="ml-photo">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={photo.url} alt={`写真${index + 1}`} />
+                      <button type="button" aria-label={`写真${index + 1}を外す`} disabled={busy} onClick={() => setPhotos((current) => { URL.revokeObjectURL(current[index].url); return current.filter((_, at) => at !== index); })}>×</button>
+                    </div>
+                  ))}
+                  {photos.length < MAX_PHOTOS ? <label className="ml-add-photo"><span aria-hidden="true">＋</span>写真<input ref={input} type="file" accept="image/*" multiple disabled={busy} onChange={(event) => void pickPhotos(event.target.files)} /></label> : null}
+                </div>
+                <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(例: 今日は鶏むねが小さめ)" disabled={busy} onChange={(event) => setNote(event.target.value)} />
+              </section>
+            </MoreDetails>
             {message ? <p className={message.kind === "error" ? "notice ml-notice is-error" : "notice ml-notice"} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}
             <button type="button" className="add-button ml-submit" disabled={busy || !rows.length} onClick={() => void submit()}>{busy ? "保存中…" : `この内容で記録する(${Math.round(totals.kcal)}kcal)`}</button>
           </>

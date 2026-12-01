@@ -80,6 +80,40 @@ describe("recording a meal", () => {
   });
 });
 
+describe("keeping one photo", () => {
+  const JPEG2 = new Uint8Array([...JPEG.slice(0, -2), 1, 0xff, 0xd9]);
+  const JPEG3 = new Uint8Array([...JPEG.slice(0, -2), 2, 0xff, 0xd9]);
+  const keep = (mealId: string, photoId: unknown) => mealPost(json("POST", { action: "keep_photo", photoId }), context(mealId));
+
+  test("keeps the chosen photo, and removes the others from the meal, storage and R2; refused while the meal is being analysed", async () => {
+    const { body } = await record({}, [JPEG, JPEG2, JPEG3]);
+    const photos = ((await env.DB.prepare("SELECT id, r2_key FROM meal_photos WHERE meal_id = ? ORDER BY position").bind(body.id).all<{ id: string; r2_key: string }>()).results ?? []);
+    expect(photos).toHaveLength(3);
+    // 解析待ちの間は、解析に写真が要るので断る
+    expect((await keep(body.id, photos[1].id)).status).toBe(409);
+
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect((await keep(body.id, "not-an-id")).status).toBe(400);
+    expect((await keep(body.id, crypto.randomUUID())).status).toBe(404);          // この食事の写真ではない
+    expect((await keep(crypto.randomUUID(), photos[1].id)).status).toBe(404);
+
+    const done = await keep(body.id, photos[1].id);
+    expect(done.status).toBe(200);
+    const left = ((await env.DB.prepare("SELECT id, position FROM meal_photos WHERE meal_id = ?").bind(body.id).all<{ id: string; position: number }>()).results ?? []);
+    expect(left).toEqual([{ id: photos[1].id, position: 0 }]);
+    expect(await env.FILES.get(photos[0].r2_key)).toBeNull();
+    expect(await env.FILES.get(photos[2].r2_key)).toBeNull();
+    expect(await env.FILES.get(photos[1].r2_key)).not.toBeNull();
+    const gone = await env.DB.prepare("SELECT object_key FROM storage_objects WHERE deleted_at IS NOT NULL AND object_key IN (?, ?)").bind(photos[0].r2_key, photos[2].r2_key).all();
+    expect(gone.results).toHaveLength(2);
+    const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    expect(model.meals.find((meal: Json) => meal.id === body.id).photoIds).toEqual([photos[1].id]);
+    // もう1枚しかないので、もう一度押しても何も変わらない
+    expect((await keep(body.id, photos[1].id)).status).toBe(200);
+  });
+});
+
 describe("the Mac analysis loop", () => {
   test("only a service token can claim, and a claimed meal is not handed out twice", async () => {
     const { body } = await record({ placeName: "ร้านลุง" });
