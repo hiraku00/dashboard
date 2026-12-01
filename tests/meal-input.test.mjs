@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
+import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeMenuParts, normalizeNotes, normalizeCustomFood, normalizeDish } from "../app/lib/meal-input.ts";
 import { emptyNutrients } from "../app/lib/meal-nutrients.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
@@ -163,7 +163,7 @@ describe("my menus", () => {
 
   test("accepts a menu and tidies the name", () => {
     const result = normalizeMenu({ name: "  夜の\n定番 ", mealType: "dinner", items: ITEMS });
-    expect(result).toEqual({ ok: true, menu: { name: "夜の 定番", mealType: "dinner", items: ITEMS } });
+    expect(result).toEqual({ ok: true, menu: { name: "夜の 定番", mealType: "dinner", items: ITEMS.map((item) => ({ kind: "food", ...item })) } });
     expect(normalizeMenu({ name: "x", items: ITEMS }).menu.mealType).toBe("");
   });
 
@@ -214,5 +214,88 @@ describe("custom foods (from a nutrition label)", () => {
     ["no values", { name: "x", basisGrams: 100 }],
   ])("rejects %s", (_name, value) => {
     expect(normalizeCustomFood(value).ok).toBe(false);
+  });
+});
+
+describe("dishes (the same dish made in different ways)", () => {
+  const CHICKEN = { foodCode: "11219", label: "鶏むね(皮つき)", grams: 270 };
+  const DISH = { name: "鶏むねの調理", variants: [{ id: "salt-sake", name: "塩+料理酒", items: [CHICKEN, { foodCode: "17012", label: "塩", grams: 1.5 }] }, { name: "塩麹のみ", items: [CHICKEN, { foodCode: "C1a2b3c4d", label: "塩麹", grams: 30 }] }] };
+
+  test("accepts a dish, keeps given method ids and makes ids for the rest", () => {
+    const result = normalizeDish(DISH);
+    expect(result.ok).toBe(true);
+    expect(result.dish.variants.map((variant) => variant.name)).toEqual(["塩+料理酒", "塩麹のみ"]);
+    expect(result.dish.variants[0].id).toBe("salt-sake");
+    expect(result.dish.variants[1].id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(result.dish.variants[0].items).toEqual([CHICKEN, { foodCode: "17012", label: "塩", grams: 1.5 }]);
+  });
+
+  test("a dish's foods carry no group or variant of their own", () => {
+    const result = normalizeDish({ name: "x", variants: [{ name: "a", items: [{ ...CHICKEN, group: "他の料理", variant: "他の作り方" }] }] });
+    expect(result.dish.variants[0].items).toEqual([CHICKEN]);
+  });
+
+  test.each([
+    ["no name", { ...DISH, name: " " }],
+    ["no methods", { name: "x", variants: [] }],
+    ["methods that are not a list", { name: "x", variants: "塩" }],
+    ["a method without a name", { name: "x", variants: [{ name: " ", items: [CHICKEN] }] }],
+    ["a method without foods", { name: "x", variants: [{ name: "a", items: [] }] }],
+    ["a bad food in a method", { name: "x", variants: [{ name: "a", items: [{ ...CHICKEN, grams: 0 }] }] }],
+    ["a repeated method id", { name: "x", variants: [{ id: "a", name: "a", items: [CHICKEN] }, { id: "a", name: "b", items: [CHICKEN] }] }],
+    ["a bad method id", { name: "x", variants: [{ id: "a b", name: "a", items: [CHICKEN] }] }],
+    ["nine methods", { name: "x", variants: Array.from({ length: 9 }, (_, index) => ({ name: `m${index}`, items: [CHICKEN] })) }],
+  ])("rejects %s", (_name, value) => {
+    expect(normalizeDish(value).ok).toBe(false);
+  });
+
+  const DISH_ID = "00000000-0000-4000-8000-0000000000d1";
+
+  test("a menu may hold dishes and foods, each dish once", () => {
+    const result = normalizeMenu({ name: "夜の定番", mealType: "dinner", items: [{ kind: "dish", dishId: DISH_ID, variantId: "salt-sake" }, CHICKEN] });
+    expect(result.ok).toBe(true);
+    expect(result.menu.items).toEqual([{ kind: "dish", dishId: DISH_ID, variantId: "salt-sake" }, { kind: "food", ...CHICKEN }]);
+    expect(normalizeMenuParts([{ kind: "dish", dishId: DISH_ID }]).parts).toEqual([{ kind: "dish", dishId: DISH_ID, variantId: "" }]);
+  });
+
+  test.each([
+    ["the same dish twice", [{ kind: "dish", dishId: DISH_ID }, { kind: "dish", dishId: DISH_ID }]],
+    ["a dish id that is not an id", [{ kind: "dish", dishId: "nope" }]],
+    ["a bad method id", [{ kind: "dish", dishId: DISH_ID, variantId: "a b" }]],
+    ["no parts", []],
+  ])("a menu rejects %s", (_name, items) => {
+    expect(normalizeMenu({ name: "x", items }).ok).toBe(false);
+  });
+
+  test("a recording's foods may name their dish and method", () => {
+    const result = normalizeMenuItems([{ ...CHICKEN, group: " 鶏むねの調理 ", variant: "塩麹のみ" }, { foodCode: "06395", label: "ブロッコリー", grams: 100 }]);
+    expect(result.items).toEqual([{ ...CHICKEN, group: "鶏むねの調理", variant: "塩麹のみ" }, { foodCode: "06395", label: "ブロッコリー", grams: 100 }]);
+  });
+});
+
+describe("units (adjust by count: 1房 = 20g)", () => {
+  const BROCCOLI = { foodCode: "06395", label: "ブロッコリー", grams: 100 };
+
+  test("a food may carry a unit, and keeps it in a menu and in a dish's method", () => {
+    const withUnit = { ...BROCCOLI, unitName: " 房 ", unitGrams: 20 };
+    expect(normalizeMenuItems([withUnit]).items[0]).toEqual({ ...BROCCOLI, unitName: "房", unitGrams: 20 });
+    expect(normalizeMenu({ name: "x", items: [withUnit] }).menu.items[0]).toEqual({ kind: "food", ...BROCCOLI, unitName: "房", unitGrams: 20 });
+    const dish = normalizeDish({ name: "付け合わせ", variants: [{ name: "a", items: [{ ...withUnit, group: "無視される" }] }] });
+    expect(dish.dish.variants[0].items).toEqual([{ ...BROCCOLI, unitName: "房", unitGrams: 20 }]);
+  });
+
+  test("no unit leaves the food as it was", () => {
+    expect(normalizeMenuItems([BROCCOLI]).items[0]).toEqual(BROCCOLI);
+    expect(normalizeMenuItems([{ ...BROCCOLI, unitName: "", unitGrams: null }]).ok).toBe(true);
+  });
+
+  test.each([
+    ["a name without grams", { unitName: "房" }],
+    ["grams without a name", { unitGrams: 20 }],
+    ["zero grams", { unitName: "房", unitGrams: 0 }],
+    ["text grams", { unitName: "房", unitGrams: "20" }],
+    ["huge grams", { unitName: "房", unitGrams: 99999 }],
+  ])("rejects %s", (_name, unit) => {
+    expect(normalizeMenuItems([{ ...BROCCOLI, ...unit }]).ok).toBe(false);
   });
 });

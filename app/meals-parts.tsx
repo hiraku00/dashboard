@@ -1,9 +1,17 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
+import type { TakenAtSource } from "./lib/exif";
 import type { PlaceKind } from "./lib/meal-input";
 import type { RecentPlace } from "./lib/meal-model";
 import type { Nutrients } from "./lib/meal-nutrients";
+
+/** 食べた時刻を、どこから入れたかの説明(写真の撮影時刻 → 写真ファイルの日時 → いま) */
+export const TAKEN_AT_NOTE: Record<TakenAtSource, string> = {
+  exif: "写真の撮影時刻を入れました",
+  file: "写真ファイルの日時を入れました(撮影時刻が無かったため)",
+  now: "写真に時刻が無かったので、いまの時刻です。違えば直してください",
+};
 
 /** 食事の画面(app/meals-app.tsx・app/meals-menu.tsx)で共有する部品: 枠・選択チップ・場所(家/外食・店名・地図リンク)・食品の検索と自分の食品の追加。 */
 

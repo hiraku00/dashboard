@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -473,6 +473,11 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
     )`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS my_menus_order_idx ON my_menus(deleted_at, meal_type, use_count)"),
+    // Schema version 32: 料理(作り方の違いをまとめたもの。migrations/0033_meal_dishes.sql)
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS my_dishes (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, variants TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+    )`),
   ]);
   // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。
   await env.DB.prepare("ALTER TABLE meals ADD COLUMN place_url TEXT NOT NULL DEFAULT ''").run().catch(() => {});

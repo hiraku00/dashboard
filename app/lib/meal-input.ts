@@ -294,28 +294,76 @@ export const MAX_FOODS_PER_REQUEST = 40;
 
 /* ───────── マイメニュー・自分の食品 ───────── */
 
-export type MenuItemInput = { foodCode: string; label: string; grams: number };
-export type MenuInput = { name: string; mealType: MealType | ""; items: MenuItemInput[] };
+/** 食材1つ(成分表か自分の食品の番号と量)。group・variant は、料理(作り方の違いをまとめたもの)から来た食材に付く(記録の品目に残す) */
+export type MenuItemInput = { foodCode: string; label: string; grams: number; group?: string; variant?: string; unitName?: string; unitGrams?: number };
+
+/** マイメニューの1つの部品: 食材そのもの、か、料理(作り方の違いをまとめたもの)の参照。料理は、記録のときに作り方(variantId)を選べる */
+export type MenuPartInput = ({ kind?: "food" } & MenuItemInput) | { kind: "dish"; dishId: string; variantId: string };
+export type MenuInput = { name: string; mealType: MealType | ""; items: MenuPartInput[] };
 
 const FOOD_CODE = /^[0-9A-Za-z_-]{1,20}$/;
+const UUID = /^[0-9a-f-]{36}$/;
+const VARIANT_ID = /^[0-9A-Za-z_-]{1,40}$/;
+const MAX_VARIANTS = 8;
 
-/** 食材の並び(マイメニューの中身か、メニューから記録するときの、その日の食材とグラム)。成分表の食品番号と量だけを持つ */
+function normalizeMenuItem(entry: unknown, where: string): { ok: true; item: MenuItemInput } | { ok: false; error: string } {
+  const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+  const foodCode = typeof record?.foodCode === "string" ? record.foodCode.trim() : "";
+  const label = text(record?.label, 100);
+  const grams = record?.grams;
+  if (!FOOD_CODE.test(foodCode)) return { ok: false, error: `${where}.foodCodeが正しくありません。` };
+  if (!label) return { ok: false, error: `${where}.labelが空です。` };
+  if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS) return { ok: false, error: `${where}.gramsは0より大きく${MAX_GRAMS}以下の数にしてください。` };
+  const group = text(record?.group, 60);
+  const variant = text(record?.variant, 40);
+  // 単位(例: ブロッコリー 1房 = 20g)。名前と1つぶんのグラムが両方あるときだけ持つ。画面で個数(−1/＋1)で量を直せる
+  const unitName = text(record?.unitName, 10);
+  const unitGrams = record?.unitGrams;
+  const hasUnit = unitName !== "" || (unitGrams !== undefined && unitGrams !== null);
+  if (hasUnit && (!unitName || typeof unitGrams !== "number" || !Number.isFinite(unitGrams) || unitGrams <= 0 || unitGrams > MAX_GRAMS)) {
+    return { ok: false, error: `${where}の単位は、名前(10字まで)と、1つぶんのグラム(0より大きく${MAX_GRAMS}以下)を両方入れてください。` };
+  }
+  return { ok: true, item: { foodCode, label, grams, ...(group ? { group } : {}), ...(variant ? { variant } : {}), ...(hasUnit ? { unitName, unitGrams: unitGrams as number } : {}) } };
+}
+
+/** 食材の並び(料理の作り方の中身か、メニューから記録するときの、その日の食材とグラム)。成分表の食品番号と量だけを持つ */
 export function normalizeMenuItems(raw: unknown): { ok: true; items: MenuItemInput[] } | { ok: false; error: string } {
   if (!Array.isArray(raw)) return { ok: false, error: "itemsは配列で指定してください。" };
   if (!raw.length) return { ok: false, error: "食材を1つ以上入れてください。" };
   if (raw.length > MAX_ITEMS) return { ok: false, error: `食材は${MAX_ITEMS}個までです。` };
   const items: MenuItemInput[] = [];
   for (const [index, entry] of raw.entries()) {
-    const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
-    const foodCode = typeof record?.foodCode === "string" ? record.foodCode.trim() : "";
-    const label = text(record?.label, 100);
-    const grams = record?.grams;
-    if (!FOOD_CODE.test(foodCode)) return { ok: false, error: `items[${index}].foodCodeが正しくありません。` };
-    if (!label) return { ok: false, error: `items[${index}].labelが空です。` };
-    if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS) return { ok: false, error: `items[${index}].gramsは0より大きく${MAX_GRAMS}以下の数にしてください。` };
-    items.push({ foodCode, label, grams });
+    const item = normalizeMenuItem(entry, `items[${index}]`);
+    if (!item.ok) return item;
+    items.push(item.item);
   }
   return { ok: true, items };
+}
+
+/** メニューの部品の並び(食材と、料理の参照) */
+export function normalizeMenuParts(raw: unknown): { ok: true; parts: MenuPartInput[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "itemsは配列で指定してください。" };
+  if (!raw.length) return { ok: false, error: "食材か料理を1つ以上入れてください。" };
+  if (raw.length > MAX_ITEMS) return { ok: false, error: `部品は${MAX_ITEMS}個までです。` };
+  const parts: MenuPartInput[] = [];
+  const dishes = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+    if (record?.kind === "dish") {
+      const dishId = typeof record.dishId === "string" ? record.dishId : "";
+      const variantId = record.variantId === undefined || record.variantId === null ? "" : record.variantId;
+      if (!UUID.test(dishId)) return { ok: false, error: `items[${index}].dishIdが正しくありません。` };
+      if (typeof variantId !== "string" || (variantId !== "" && !VARIANT_ID.test(variantId))) return { ok: false, error: `items[${index}].variantIdが正しくありません。` };
+      if (dishes.has(dishId)) return { ok: false, error: "同じ料理を2回入れることはできません。" };
+      dishes.add(dishId);
+      parts.push({ kind: "dish", dishId, variantId });
+      continue;
+    }
+    const item = normalizeMenuItem(entry, `items[${index}]`);
+    if (!item.ok) return item;
+    parts.push({ kind: "food", ...item.item });
+  }
+  return { ok: true, parts };
 }
 
 export function normalizeMenu(raw: unknown): { ok: true; menu: MenuInput } | { ok: false; error: string } {
@@ -325,9 +373,38 @@ export function normalizeMenu(raw: unknown): { ok: true; menu: MenuInput } | { o
   if (!name) return { ok: false, error: "メニューの名前を入れてください。" };
   const mealType = record.mealType ?? "";
   if (mealType !== "" && !MEAL_TYPES.includes(mealType as MealType)) return { ok: false, error: "mealTypeは breakfast・lunch・dinner・snack か空です。" };
-  const items = normalizeMenuItems(record.items);
-  if (!items.ok) return items;
-  return { ok: true, menu: { name, mealType: mealType as MealType | "", items: items.items } };
+  const parts = normalizeMenuParts(record.items);
+  if (!parts.ok) return parts;
+  return { ok: true, menu: { name, mealType: mealType as MealType | "", items: parts.parts } };
+}
+
+/** 料理(作り方の違いをまとめたもの): 例「鶏むねの調理」= 塩+料理酒 / 塩麹のみ / … それぞれが食材とグラムの並び */
+export type DishVariantInput = { id: string; name: string; items: MenuItemInput[] };
+export type DishInput = { name: string; variants: DishVariantInput[] };
+
+export function normalizeDish(raw: unknown): { ok: true; dish: DishInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "本文がオブジェクトではありません。" };
+  const record = raw as Record<string, unknown>;
+  const name = text(record.name, 60);
+  if (!name) return { ok: false, error: "料理の名前を入れてください。" };
+  if (!Array.isArray(record.variants) || !record.variants.length) return { ok: false, error: "作り方(バリエーション)を1つ以上入れてください。" };
+  if (record.variants.length > MAX_VARIANTS) return { ok: false, error: `作り方は${MAX_VARIANTS}つまでです。` };
+  const variants: DishVariantInput[] = [];
+  const seen = new Set<string>();
+  for (const [index, entry] of record.variants.entries()) {
+    const variant = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+    const variantName = text(variant?.name, 40);
+    if (!variantName) return { ok: false, error: `variants[${index}]に名前を入れてください(例: 塩+料理酒)。` };
+    const given = variant?.id;
+    if (given !== undefined && given !== null && (typeof given !== "string" || !VARIANT_ID.test(given))) return { ok: false, error: `variants[${index}].idが正しくありません。` };
+    const id = typeof given === "string" && given ? given : crypto.randomUUID();
+    if (seen.has(id)) return { ok: false, error: "作り方のidが重なっています。" };
+    seen.add(id);
+    const items = normalizeMenuItems(variant?.items);
+    if (!items.ok) return { ok: false, error: `variants[${index}]: ${items.error}` };
+    variants.push({ id, name: variantName, items: items.items.map(({ foodCode, label, grams, unitName, unitGrams }) => ({ foodCode, label, grams, ...(unitName ? { unitName, unitGrams } : {}) })) });
+  }
+  return { ok: true, dish: { name, variants } };
 }
 
 export type CustomFoodInput = { name: string; note: string; basisGrams: number; per100: Nutrients };

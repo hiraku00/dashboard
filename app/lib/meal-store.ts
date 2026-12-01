@@ -3,7 +3,7 @@
 
 import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
-import { EMPTY_DETAIL, type AnalysisNotes, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput } from "./meal-input.ts";
+import { EMPTY_DETAIL, type AnalysisNotes, type CustomFoodInput, type DishInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput } from "./meal-input.ts";
 import { readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
@@ -223,7 +223,8 @@ export async function menuMealItems(items: MenuItemInput[]): Promise<{ ok: true;
       portionNote: "",
       per100: foods.get(item.foodCode)!,
       ingredients: [{ label: item.label, grams: item.grams, foodCode: item.foodCode }],
-      detail: { ...EMPTY_DETAIL },
+      // 料理(作り方の違いをまとめたもの)から来た食材は、料理名を dishRef、作り方を observations に残す
+      detail: { ...EMPTY_DETAIL, dishRef: item.group ?? "", observations: item.variant ?? "" },
     })),
   };
 }
@@ -264,4 +265,50 @@ export async function updateCustomFood(code: string, food: CustomFoodInput): Pro
   const result = await env.DB.prepare(`UPDATE food_composition SET ${sets.join(", ")} WHERE food_code = ? AND source = 'custom'`)
     .bind(food.name, ...FOOD_KEYS.map((key) => food.per100[key]), food.note, code).run();
   return Boolean(result.meta.changes);
+}
+
+/* ───────── 料理(作り方の違いをまとめたもの) ───────── */
+
+export async function saveDish(id: string | null, dish: DishInput): Promise<string | null> {
+  const now = new Date().toISOString();
+  if (!id) {
+    const newId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO my_dishes (id,name,variants,created_at,updated_at) VALUES (?,?,?,?,?)").bind(newId, dish.name, JSON.stringify(dish.variants), now, now).run();
+    return newId;
+  }
+  const result = await env.DB.prepare("UPDATE my_dishes SET name = ?, variants = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").bind(dish.name, JSON.stringify(dish.variants), now, id).run();
+  return result.meta.changes ? id : null;
+}
+
+export async function deleteDish(id: string): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = await env.DB.prepare("UPDATE my_dishes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, now, id).run();
+  return Boolean(result.meta.changes);
+}
+
+/** メニュー・料理の食材の食品番号が、成分表(自分の食品を含む)にあるか確かめる。無ければエラーの文を返す */
+export async function missingFoodsError(codes: string[]): Promise<string | null> {
+  const found = await foodsByCodes(codes);
+  const missing = [...new Set(codes.filter((code) => !found.has(code)))];
+  return missing.length ? `成分表に無い食品です: ${missing.join("、")}` : null;
+}
+
+/** メニューが参照する料理(と、その作り方)が実在するか確かめる。無ければエラーの文を返す */
+export async function missingDishError(parts: MenuInput["items"]): Promise<string | null> {
+  const refs = parts.filter((part): part is { kind: "dish"; dishId: string; variantId: string } => part.kind === "dish");
+  if (!refs.length) return null;
+  const rows = (await env.DB.prepare(`SELECT id, variants FROM my_dishes WHERE deleted_at IS NULL AND id IN (${refs.map(() => "?").join(",")})`).bind(...refs.map((ref) => ref.dishId)).all<{ id: string; variants: string }>()).results ?? [];
+  const byId = new Map(rows.map((row) => [row.id, row.variants]));
+  for (const ref of refs) {
+    const variants = byId.get(ref.dishId);
+    if (variants === undefined) return "メニューに入れた料理が見つかりません。";
+    if (ref.variantId) {
+      try {
+        if (!(JSON.parse(variants) as { id: string }[]).some((variant) => variant.id === ref.variantId)) return "料理の作り方が見つかりません。";
+      } catch {
+        return "料理の作り方が読めません。";
+      }
+    }
+  }
+  return null;
 }
