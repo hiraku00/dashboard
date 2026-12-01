@@ -13,6 +13,8 @@ export type PortalSummary = {
   openchat: { total: number; latestPostedAt: string | null };
   /** 作業日報: 取り込み済みの日数、最新の日付(YYYY-MM-DD)、今週(月曜始まり)の日報の日数と活動時間の合計(分)。 */
   dailyReport: { total: number; latestDate: string | null; weekDays: number; weekMinutes: number };
+  /** 食事記録: 今日(Asia/Bangkok)の食事の数と、解析が済んだ食事のエネルギー(kcal)の合計、確定していない食事の数。 */
+  meals: { todayCount: number; todayKcal: number; unconfirmed: number };
 };
 
 /** The home page's asset totals, by the SAME definition Manage Asset uses, so the
