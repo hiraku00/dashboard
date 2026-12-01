@@ -45,11 +45,24 @@ export type MealView = {
   notes: AnalysisNotes;
 };
 
+/** マイメニューの食材1つ(成分表か自分の食品の、100gあたりの値つき。画面でグラムを変えたとき、その場で計算するため) */
+export type MenuItemView = { foodCode: string; label: string; grams: number; per100: Nutrients };
+
+/** マイメニュー(よく食べる食事の定番セット) */
+export type MenuView = { id: string; name: string; mealType: MealType | ""; useCount: number; items: MenuItemView[] };
+
+/** 自分で足した食品(成分表に無いソース・調味料など) */
+export type CustomFoodView = { foodCode: string; name: string; note: string; per100: Nutrients };
+
 export type MealsModel = {
   today: string;
   day: string;
   /** 最近行った店(新しい順)。名前と、最後に貼った地図リンク(無ければ空)。店を選ぶときの候補 */
   recentPlaces: RecentPlace[];
+  /** マイメニュー(使った回数の多い順) */
+  menus: MenuView[];
+  /** 自分で足した食品 */
+  customFoods: CustomFoodView[];
   /** その日の食事(時刻順) */
   meals: MealView[];
   /** 解析待ち・解析中・確認待ち・失敗の食事(新しい順、日をまたいで) */

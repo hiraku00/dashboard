@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
@@ -10,13 +10,15 @@ import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABE
 import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, dayTotals, itemNutrients, itemTotals, shiftDay, timeLabel, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { weekdayLabel } from "./lib/daily-report-summary";
+import { Chips, FoodPicker, Panel, PlaceFields, errorOf, type FoodHit, type PlaceValue } from "./meals-parts";
+import { MenuManager, MenuRecorder } from "./meals-menu";
 
 /** /meals のワークスペース(docs/meal-log-design.md)。タブは「記録」(写真を足す・確認が要る食事)と「日別」(その日の食事と合計)。
  *  写真はここで縮小して JPEG にして送り(Worker は画像を扱わない)、解析は Mac が後から進める。解析待ち・解析中がある間は、画面を読み直し続ける。
  *  食べた時刻は、写真の撮影時刻(EXIF)→ファイルの日時→いま、の順に入れる。外食はお店の名前と地図リンク(Google マップの共有リンクを貼る)を残せる。 */
 
-type Tab = "log" | "day";
-const TABS: [Tab, string][] = [["log", "記録"], ["day", "日別"]];
+type Tab = "log" | "day" | "menu";
+const TABS: [Tab, string][] = [["log", "記録"], ["day", "日別"], ["menu", "メニュー"]];
 const POLL_MS = 20_000;
 const GROUPS: NutrientGroup[] = ["main", "vitamin", "mineral"];
 const TAKEN_AT_NOTE: Record<TakenAtSource, string> = {
@@ -28,36 +30,6 @@ const TAKEN_AT_NOTE: Record<TakenAtSource, string> = {
 const mealsHref = (day: string, tab: Tab) => `/meals?date=${day}${tab === "day" ? "&tab=day" : ""}`;
 const dayLabel = (day: string) => `${day.slice(0, 4)}/${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}(${weekdayLabel(day)})`;
 const hourOf = (local: string) => Number(local.slice(11, 13));
-
-async function errorOf(response: Response, fallback: string): Promise<string> {
-  const body = await response.json().catch(() => null) as { error?: string } | null;
-  return body?.error ?? fallback;
-}
-
-function Panel({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
-  return (
-    <section className="asset-panel dr-panel">
-      <div className="panel-heading">
-        <div>
-          <h2>{title}</h2>
-          {sub ? <span>{sub}</span> : null}
-        </div>
-      </div>
-      <div className="dr-panel-body">{children}</div>
-    </section>
-  );
-}
-
-/** 1つを選ぶ、丸いボタンの列 */
-function Chips<T extends string>({ value, options, onChange, label, disabled }: { value: T | null; options: { value: T; label: string }[]; onChange: (value: T) => void; label: string; disabled?: boolean }) {
-  return (
-    <div className="mp-chips" role="group" aria-label={label}>
-      {options.map((option) => (
-        <button key={option.value} type="button" className={option.value === value ? "is-current" : undefined} aria-pressed={option.value === value} disabled={disabled} onClick={() => onChange(option.value)}>{option.label}</button>
-      ))}
-    </div>
-  );
-}
 
 export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab: Tab }) {
   const router = useRouter();
@@ -74,7 +46,7 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
   function selectTab(next: Tab) {
     setTab(next);
     const url = new URL(window.location.href);
-    if (next === "day") url.searchParams.set("tab", "day"); else url.searchParams.delete("tab");
+    if (next === "log") url.searchParams.delete("tab"); else url.searchParams.set("tab", next);
     window.history.replaceState(null, "", url);
   }
 
@@ -88,114 +60,24 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
         </nav>
       </PortalHeader>
       <div hidden={tab !== "log"}>
-        <LogTab model={model} onChanged={() => router.refresh()} />
+        <LogTab model={model} onChanged={() => router.refresh()} onOpenManager={() => selectTab("menu")} />
       </div>
       <div hidden={tab !== "day"}>
         <DayTab model={model} onChanged={() => router.refresh()} />
+      </div>
+      <div hidden={tab !== "menu"}>
+        <MenuManager model={model} onChanged={() => router.refresh()} />
       </div>
     </main>
   );
 }
 
-/* ───────── 場所(家/外食・店名・地図リンク) ───────── */
-
-export type PlaceValue = { kind: PlaceKind; name: string; url: string; lat: number | null; lng: number | null };
-
-type LinkResult = { url: string; name: string | null; lat: number | null; lng: number | null; resolved: boolean };
-
-/** 家か外食か。外食なら、最近の店から選ぶか、地図リンクを貼る(店名と位置を読み取る)か、店名を手で入れる */
-function PlaceFields({ value, onChange, recent, disabled, idPrefix }: { value: PlaceValue; onChange: (next: PlaceValue) => void; recent: RecentPlace[]; disabled?: boolean; idPrefix: string }) {
-  const [linkText, setLinkText] = useState(value.url);
-  const [reading, setReading] = useState(false);
-  const [linkNote, setLinkNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  // 店名を手で入れたあとは、リンクから読んだ名前で上書きしない
-  const nameTyped = useRef(Boolean(value.name));
-
-  async function readLink(text: string) {
-    const trimmed = text.trim();
-    setLinkText(trimmed);
-    setLinkNote(null);
-    if (!trimmed) {
-      onChange({ ...value, url: "", lat: null, lng: null });
-      return;
-    }
-    setReading(true);
-    try {
-      const response = await fetch("/api/meals/place-link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: trimmed }) });
-      if (!response.ok) {
-        setLinkNote({ kind: "error", text: await errorOf(response, "リンクを読めませんでした。") });
-        return;
-      }
-      const result = await response.json() as LinkResult;
-      setLinkText(result.url);
-      const name = !nameTyped.current && result.name ? result.name : value.name;
-      onChange({ ...value, url: result.url, name, lat: result.lat, lng: result.lng });
-      setLinkNote(result.name
-        ? { kind: "ok", text: `「${result.name}」${result.lat !== null ? "と位置" : ""}を読み取りました` }
-        : { kind: "ok", text: result.resolved ? "リンクを付けました(店名は読み取れなかったので、入れてください)" : "リンクを付けました(店名は入れてください)" });
-    } catch {
-      setLinkNote({ kind: "error", text: "リンクを読めませんでした。通信を確かめてください。" });
-    } finally {
-      setReading(false);
-    }
-  }
-
-  async function paste() {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) void readLink(text);
-    } catch {
-      setLinkNote({ kind: "error", text: "貼り付けできませんでした。入力欄に長押しで貼り付けてください。" });
-    }
-  }
-
-  function pickRecent(place: RecentPlace) {
-    nameTyped.current = true;
-    setLinkText(place.url);
-    setLinkNote(null);
-    onChange({ ...value, kind: "out", name: place.name, url: place.url, lat: null, lng: null });
-  }
-
-  return (
-    <div className="ml-place">
-      <Chips label="場所" value={value.kind} disabled={disabled} options={[{ value: "home", label: "🏠 家" }, { value: "out", label: "🍽 外食" }]} onChange={(kind) => onChange({ ...value, kind })} />
-      {value.kind === "out" ? (
-        <div className="ml-place-out">
-          {recent.length ? (
-            <div className="ml-recent" role="group" aria-label="最近の店">
-              {recent.map((place) => (
-                <button key={place.name} type="button" className={place.name === value.name ? "is-current" : undefined} aria-pressed={place.name === value.name} disabled={disabled} onClick={() => pickRecent(place)}>
-                  {place.name}{place.url ? <span aria-hidden="true"> 📍</span> : null}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <label className="ml-field" htmlFor={`${idPrefix}-link`}>地図リンク
-            <span className="ml-hint">Google マップでお店を開き「共有」→「コピー」して貼ると、店名と位置を読み取ります</span>
-          </label>
-          <div className="ml-link-row">
-            <input id={`${idPrefix}-link`} type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={linkText} disabled={disabled || reading}
-              onChange={(event) => setLinkText(event.target.value)}
-              onPaste={(event) => { const text = event.clipboardData.getData("text"); if (text) { event.preventDefault(); void readLink(text); } }}
-              onBlur={() => { if (linkText.trim() !== value.url) void readLink(linkText); }} />
-            <button type="button" className="secondary-button" disabled={disabled || reading} onClick={() => void paste()}>{reading ? "読み取り中…" : "貼り付け"}</button>
-          </div>
-          {linkNote ? <p className={linkNote.kind === "error" ? "ml-link-note is-error" : "ml-link-note"} role={linkNote.kind === "error" ? "alert" : "status"}>{linkNote.text}</p> : null}
-          <label className="ml-field">お店の名前
-            <input type="text" value={value.name} maxLength={100} placeholder="例: ร้านป้า、セブンイレブン" disabled={disabled}
-              onChange={(event) => { nameTyped.current = event.target.value.length > 0; onChange({ ...value, name: event.target.value }); }} />
-          </label>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 /* ───────── 記録タブ ───────── */
 
-function LogTab({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
+function LogTab({ model, onChanged, onOpenManager }: { model: MealsModel; onChanged: () => void; onOpenManager: () => void }) {
   return (
     <div className="dr-stack">
+      <MenuRecorder model={model} onSaved={onChanged} onOpenManager={onOpenManager} />
       <AddMealForm model={model} onSaved={onChanged} />
       <Panel title="確認が要る食事" sub={model.inbox.length ? `${model.inbox.length}件` : undefined}>
         {model.inbox.length ? (
@@ -324,7 +206,7 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
 
   const photoInput = <input ref={input} type="file" accept="image/*" multiple disabled={busy || reading} onChange={(event) => void pick(event.target.files)} />;
   return (
-    <Panel title="食事を記録">
+    <Panel title="写真で記録" sub="写真から料理と量を読み取って、栄養を計算します">
       <div className="ml-form">
         {photos.length ? (
           <div className="ml-photos">
@@ -514,6 +396,16 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
     if (dirty && !window.confirm("直した品目は、解析のやり直しで置き換わります。メモを反映して解析し直しますか？")) return;
     void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze", note: memo }) }, "解析し直せませんでした。");
   };
+  // 食材ごとの品目(マイメニューから記録した食事)だけ、そのままマイメニューに保存できる
+  const canSaveAsMenu = meal.status === "confirmed" && meal.items.length > 0 && meal.items.every((item) => item.ingredients.length === 1 && item.ingredients[0].foodCode);
+  const saveAsMenu = async () => {
+    const name = window.prompt("マイメニューの名前を入れてください(例: 夜の定番)");
+    if (!name?.trim()) return;
+    await request("/api/meals/menus", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: name.trim(), mealType: meal.mealType, items: meal.items.map((item) => ({ foodCode: item.ingredients[0].foodCode, label: item.name, grams: item.grams })) }),
+    }, "メニューに保存できませんでした。");
+  };
   const discard = () => {
     if (window.confirm("この食事を消します。元には戻せません。")) void request(`/api/meals/${meal.id}`, { method: "DELETE" }, "消せませんでした。");
   };
@@ -556,7 +448,7 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
           {open ? (
             <div className="ml-edit">
               <ItemsTable items={items} disabled={busy} onChange={change} onRemove={remove} />
-              <FoodSearch disabled={busy} onAdd={add} />
+              <FoodPicker disabled={busy} onPick={(hit) => add(itemFromFood(hit))} />
               <TotalsTable totals={totals} compact />
               <AnalysisNotes meal={meal} />
               <div className="ml-memo-edit">
@@ -581,6 +473,7 @@ function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent
               <div className="ml-actions">
                 <button type="button" className="add-button" disabled={busy || !items.length} onClick={() => void save(true)}>{meal.status === "confirmed" && !dirty ? "確定済み" : "確定する"}</button>
                 {dirty ? <button type="button" className="secondary-button" disabled={busy || !items.length} onClick={() => void save(false)}>確定せずに保存</button> : null}
+                {canSaveAsMenu ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void saveAsMenu()}>マイメニューに保存</button> : null}
                 <button type="button" className="cancel-button" disabled={busy} onClick={() => void reanalyze()}>もう一度解析する</button>
                 <button type="button" className="cancel-button" disabled={busy} onClick={discard}>削除</button>
               </div>
@@ -623,50 +516,6 @@ function ItemsTable({ items, disabled, onChange, onRemove }: { items: EditItem[]
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-type FoodHit = { foodCode: string; name: string; per100: Nutrients | null };
-
-/** 成分表から食品を探して、品目に足す */
-function FoodSearch({ disabled, onAdd }: { disabled: boolean; onAdd: (item: EditItem) => void }) {
-  const [term, setTerm] = useState("");
-  const [hits, setHits] = useState<FoodHit[] | null>(null);
-  const [searching, setSearching] = useState(false);
-
-  async function search() {
-    const query = term.trim();
-    if (!query) return;
-    setSearching(true);
-    try {
-      const response = await fetch(`/api/meals/foods?q=${encodeURIComponent(query)}`);
-      const body = await response.json().catch(() => null) as { foods?: FoodHit[] } | null;
-      setHits(response.ok ? body?.foods ?? [] : []);
-    } catch {
-      setHits([]);
-    } finally {
-      setSearching(false);
-    }
-  }
-  function pick(hit: FoodHit) {
-    if (!hit.per100) return;
-    onAdd({ id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }], detail: { ...EMPTY_DETAIL } });
-    setHits(null);
-    setTerm("");
-  }
-
-  return (
-    <div className="ml-search">
-      <form onSubmit={(event) => { event.preventDefault(); void search(); }}>
-        <input type="search" aria-label="食品を探す" placeholder="食べたものを足す(例: ご飯、ナンプラー)" value={term} disabled={disabled} onChange={(event) => setTerm(event.target.value)} />
-        <button type="submit" className="secondary-button" disabled={disabled || searching || !term.trim()}>探す</button>
-      </form>
-      {hits ? (
-        hits.length ? (
-          <ul className="ml-hits">{hits.map((hit) => <li key={hit.foodCode}><button type="button" disabled={disabled || !hit.per100} onClick={() => pick(hit)}>{hit.name}<small>{hit.per100 ? `${Math.round(hit.per100.kcal)}kcal/100g` : ""}</small></button></li>)}</ul>
-        ) : <p className="dr-note">見つかりませんでした。別の言い方でも探してみてください。</p>
-      ) : null}
     </div>
   );
 }
@@ -714,4 +563,9 @@ function AnalysisNotes({ meal }: { meal: MealView }) {
       ) : null}
     </details>
   );
+}
+
+/** 成分表(か自分の食品)の食品を、品目として足す(100gから。量は画面で直す) */
+function itemFromFood(hit: FoodHit): EditItem {
+  return { id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100!, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }], detail: { ...EMPTY_DETAIL } };
 }

@@ -31,12 +31,14 @@
 | `GET /api/text-tube/imports/attention`    | 対応が必要な登録（`failed`、または10分以上進んでいない`stuck`）の一覧。Watch List上部の帯が使う。                                                              |
 | `POST /api/text-tube/imports/:id/dismiss` | 上記の帯から1件を閉じる。                                                                                                                                   |
 | `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は19項目（`app/lib/meal-nutrients.ts`）。 |
-| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 |
+| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 |
 | `PUT /api/meals/:id`                      | 品目をまるごと入れ替え（`confirm: true`で確定）。栄養の値と合計は、サーバーが`per100 × grams`で計算し直す。解析中の食事は409。 |
 | `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |
 | `DELETE /api/meals/:id`                   | 食事を消す（論理削除。写真は残る）。 |
 | `GET /api/meals/photos/:id`               | 食事の写真（R2は公開せず、この経路でだけ配る）。 |
 | `POST /api/meals/place-link`              | `{ text }`（地図リンクか、リンクを含む共有の文）から `{ url, name, lat, lng, resolved }`。Google マップの短縮リンクは、Google マップのホストの中だけ転送をたどって店名と位置を読む。他のサイトのリンクは取りに行かない。保存はしない。 |
+| `POST /api/meals/menus`・`PUT`/`DELETE /api/meals/menus/:id` | マイメニュー（よく食べる食事の定番セット）の作成・入れ替え・削除。詳しくは [meal-my-menu.md](meal-my-menu.md)。 |
+| `POST /api/meals/custom-foods`・`PUT /api/meals/custom-foods/:code` | 成分表に無い食品（ソース・包装食品）を、栄養表示の値（基準量あたり）から作る・直す。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
 | `GET /api/meals/pending`                  | **Service Tokenのみ**。Macの解析が、解析待ちの食事を取る（取った食事は解析中になり、30分戻らなければ解析待ちに戻る）。 |
 | `POST /api/meals/:id/analysis`            | **Service Tokenのみ**。Macの解析結果（`status: "ready"`と品目、または`"failed"`と理由）。画面で直した・確定した食事は409で上書きしない。 |

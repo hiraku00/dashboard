@@ -2,12 +2,15 @@
  *  1回の env.DB.batch で、その日の食事・確認が要る食事を読み、さらに1回の batch で、それぞれの写真・品目をまとめて読む。 */
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
-import { mealFromRows, type MealRow, type MealView, type MealsModel } from "@/app/lib/meal-model";
-import { readNutrients, type Nutrients } from "@/app/lib/meal-nutrients";
+import { mealFromRows, type CustomFoodView, type MealRow, type MealView, type MealsModel, type MenuItemView, type MenuView } from "@/app/lib/meal-model";
+import { emptyNutrients, readNutrients, type Nutrients } from "@/app/lib/meal-nutrients";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
 
 const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
+const MENU_LIMIT = 30;
+const CUSTOM_FOOD_LIMIT = 100;
+const NUTRIENT_COLUMNS = "kcal, protein, fat, carbs, sugar, fiber, salt, vit_a, vit_b1, vit_b2, vit_b6, vit_b12, vit_c, vit_d, vit_e, potassium, calcium, magnesium, iron";
 const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note, analysis_notes";
 
 async function assemble(rows: MealRow[]): Promise<MealView[]> {
@@ -27,7 +30,7 @@ async function assemble(rows: MealRow[]): Promise<MealView[]> {
 
 export async function mealsModel(day: string, today: string): Promise<MealsModel> {
   await ensureSchema({ seed: false });
-  const [dayRows, inboxRows, placeRows] = await env.DB.batch([
+  const [dayRows, inboxRows, placeRows, menuRows, customRows] = await env.DB.batch([
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE day = ? AND deleted_at IS NULL ORDER BY eaten_at`).bind(day),
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE status <> 'confirmed' AND deleted_at IS NULL ORDER BY eaten_at DESC LIMIT ?`).bind(INBOX_LIMIT),
     // 店ごとに1行。地図リンクは、その店で最後に貼ったもの
@@ -35,6 +38,8 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
         (SELECT r.place_url FROM meals r WHERE r.place_name = m.place_name AND r.place_url <> '' AND r.deleted_at IS NULL ORDER BY r.eaten_at DESC LIMIT 1) AS place_url
       FROM meals m WHERE m.place_kind = 'out' AND m.place_name <> '' AND m.deleted_at IS NULL
       GROUP BY m.place_name ORDER BY MAX(m.eaten_at) DESC LIMIT ?`).bind(RECENT_PLACES_LIMIT),
+    env.DB.prepare(`SELECT id, name, meal_type, items, use_count FROM my_menus WHERE deleted_at IS NULL ORDER BY use_count DESC, updated_at DESC LIMIT ${MENU_LIMIT}`),
+    env.DB.prepare(`SELECT food_code, name, note, ${NUTRIENT_COLUMNS} FROM food_composition WHERE source = 'custom' ORDER BY name LIMIT ${CUSTOM_FOOD_LIMIT}`),
   ]);
   const dayList = (dayRows.results ?? []) as MealRow[];
   const inboxList = (inboxRows.results ?? []) as MealRow[];
@@ -46,17 +51,50 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
     today,
     day,
     recentPlaces: ((placeRows.results ?? []) as MealRow[]).map((row) => ({ name: String(row.place_name), url: String(row.place_url ?? "") })),
+    menus: await menuViews((menuRows.results ?? []) as MealRow[]),
+    customFoods: ((customRows.results ?? []) as MealRow[]).map((row): CustomFoodView => ({ foodCode: String(row.food_code), name: String(row.name), note: String(row.note ?? ""), per100: readNutrients(row) ?? emptyNutrients() })),
     meals: dayList.map((row) => byId.get(String(row.id))!),
     inbox: inboxList.map((row) => byId.get(String(row.id))!),
   };
 }
 
-export type FoodHit = { foodCode: string; name: string; per100: Nutrients | null };
+/** マイメニューの食材に、成分表(自分の食品を含む)の100gあたりの値を付ける。成分表から消えた食品は、画面に出さない */
+async function menuViews(rows: MealRow[]): Promise<MenuView[]> {
+  const parsed = rows.map((row) => {
+    let items: { foodCode: string; label: string; grams: number }[] = [];
+    try {
+      const raw = JSON.parse(String(row.items ?? "[]"));
+      if (Array.isArray(raw)) items = raw.filter((item) => item && typeof item.foodCode === "string").map((item) => ({ foodCode: String(item.foodCode), label: String(item.label ?? ""), grams: Number(item.grams) || 0 }));
+    } catch {
+      items = [];
+    }
+    return { row, items };
+  });
+  const codes = [...new Set(parsed.flatMap(({ items }) => items.map((item) => item.foodCode)))];
+  const per100 = new Map<string, Nutrients>();
+  for (let start = 0; start < codes.length; start += 80) {
+    const chunk = codes.slice(start, start + 80);
+    const found = (await env.DB.prepare(`SELECT food_code, ${NUTRIENT_COLUMNS} FROM food_composition WHERE food_code IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all<MealRow>()).results ?? [];
+    for (const food of found) {
+      const values = readNutrients(food);
+      if (values) per100.set(String(food.food_code), values);
+    }
+  }
+  return parsed.map(({ row, items }) => ({
+    id: String(row.id),
+    name: String(row.name),
+    mealType: String(row.meal_type ?? "") as MenuView["mealType"],
+    useCount: Number(row.use_count) || 0,
+    items: items.flatMap((item): MenuItemView[] => (per100.has(item.foodCode) ? [{ ...item, per100: per100.get(item.foodCode)! }] : [])),
+  }));
+}
+
+export type FoodHit = { foodCode: string; name: string; per100: Nutrients | null; custom: boolean; note: string };
 
 /** 成分表の食品を名前で探す(品目を足すときの候補) */
 export async function searchFoods(term: string): Promise<FoodHit[]> {
   await ensureSchema({ seed: false });
   const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  const rows = (await env.DB.prepare("SELECT * FROM food_composition WHERE name LIKE ? ESCAPE '\\' ORDER BY length(name), food_code LIMIT 20").bind(pattern).all<MealRow>()).results ?? [];
-  return rows.map((row) => ({ foodCode: String(row.food_code), name: String(row.name), per100: readNutrients(row) }));
+  const rows = (await env.DB.prepare("SELECT * FROM food_composition WHERE name LIKE ? ESCAPE '\\' ORDER BY (source = 'custom') DESC, length(name), food_code LIMIT 20").bind(pattern).all<MealRow>()).results ?? [];
+  return rows.map((row) => ({ foodCode: String(row.food_code), name: String(row.name), per100: readNutrients(row), custom: row.source === "custom", note: String(row.note ?? "") }));
 }

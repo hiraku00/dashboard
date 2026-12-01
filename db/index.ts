@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -464,8 +464,15 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       vit_a REAL NOT NULL DEFAULT 0, vit_b1 REAL NOT NULL DEFAULT 0, vit_b2 REAL NOT NULL DEFAULT 0, vit_b6 REAL NOT NULL DEFAULT 0,
       vit_b12 REAL NOT NULL DEFAULT 0, vit_c REAL NOT NULL DEFAULT 0, vit_d REAL NOT NULL DEFAULT 0, vit_e REAL NOT NULL DEFAULT 0,
       potassium REAL NOT NULL DEFAULT 0, calcium REAL NOT NULL DEFAULT 0, magnesium REAL NOT NULL DEFAULT 0, iron REAL NOT NULL DEFAULT 0,
-      source TEXT NOT NULL DEFAULT 'mext'
+      source TEXT NOT NULL DEFAULT 'mext', note TEXT NOT NULL DEFAULT ''
     )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS my_menus (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL,
+      meal_type TEXT NOT NULL DEFAULT '' CHECK(meal_type IN ('','breakfast','lunch','dinner','snack')),
+      items TEXT NOT NULL DEFAULT '[]', use_count INTEGER NOT NULL DEFAULT 0, last_used_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+    )`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS my_menus_order_idx ON my_menus(deleted_at, meal_type, use_count)"),
   ]);
   // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。
   await env.DB.prepare("ALTER TABLE meals ADD COLUMN place_url TEXT NOT NULL DEFAULT ''").run().catch(() => {});
@@ -473,6 +480,8 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   await env.DB.prepare("ALTER TABLE meals ADD COLUMN analysis_notes TEXT NOT NULL DEFAULT '{}'").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE meal_items ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE meal_analyses ADD COLUMN prompt_version TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+  // Schema version 31: マイメニューと、自分の食品の出典メモ(migrations/0032_meal_my_menus.sql)。my_menus は上の CREATE で作る。
+  await env.DB.prepare("ALTER TABLE food_composition ADD COLUMN note TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 15: 放送情報の自動入力で読めなかった理由(migrations/0019_openchat_autofill_error.sql)。
   await env.DB.prepare("ALTER TABLE openchat_note_meta ADD COLUMN autofill_error TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   // Schema version 10: 手で直した本文は同期で上書きしない(migrations/0014_openchat_body_edited.sql)。

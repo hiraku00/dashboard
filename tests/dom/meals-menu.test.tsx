@@ -1,0 +1,151 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { MenuManager, MenuRecorder } from "@/app/meals-menu";
+import { emptyNutrients } from "@/app/lib/meal-nutrients";
+import type { MealsModel } from "@/app/lib/meal-model";
+
+// マイメニュー(夜の定番など)を選び、その日のグラムだけ直して記録する画面。選ぶ → −10/＋10 や直接入力で量を直す → kcal がその場で変わる →
+// 記録(menuItems を、直した量で送る)。メニューの作り方と、自分の食品の追加は MenuManager。
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const per100 = (kcal: number, extra: Record<string, number> = {}) => ({ ...emptyNutrients(), kcal, ...extra });
+
+const MODEL: MealsModel = {
+  today: "2026-12-01", day: "2026-12-01", meals: [], inbox: [], recentPlaces: [], customFoods: [],
+  menus: [
+    { id: "00000000-0000-4000-8000-000000000001", name: "夜の定番", mealType: "dinner", useCount: 5, items: [
+      { foodCode: "11219", label: "鶏むね(皮つき)", grams: 270, per100: per100(133, { protein: 21.3 }) },
+      { foodCode: "C1a2b3c4d", label: "シラチャー", grams: 15, per100: per100(100) },
+    ] },
+    { id: "00000000-0000-4000-8000-000000000002", name: "朝の定番", mealType: "breakfast", useCount: 2, items: [{ foodCode: "04046", label: "納豆", grams: 45, per100: per100(184) }] },
+  ],
+};
+
+test("choosing a menu lists its foods; the day's grams change with the buttons and the typed amount, and the kcal follows", async () => {
+  render(<MenuRecorder model={MODEL} onSaved={vi.fn()} onOpenManager={vi.fn()} />);
+  expect(screen.queryByLabelText("鶏むね(皮つき)の量(g)")).toBeNull();           // 選ぶまでは出ない
+  fireEvent.click(screen.getByRole("button", { name: /夜の定番/ }));
+
+  const chicken = screen.getByLabelText("鶏むね(皮つき)の量(g)") as HTMLInputElement;
+  expect(chicken.value).toBe("270");
+  // 133kcal/100g × 270g + 100kcal/100g × 15g = 359 + 15 = 374
+  expect(screen.getByRole("button", { name: /この内容で記録する\(374kcal\)/ })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "鶏むね(皮つき)を10g減らす" }));
+  expect(chicken.value).toBe("260");
+  fireEvent.change(chicken, { target: { value: "250" } });
+  expect(screen.getByRole("button", { name: /この内容で記録する\(348kcal\)/ })).toBeTruthy();    // 133 × 2.5 + 15 = 347.5
+
+  fireEvent.click(screen.getByRole("button", { name: "シラチャーを外す" }));
+  expect(screen.queryByLabelText("シラチャーの量(g)")).toBeNull();
+  expect(screen.getByRole("button", { name: /この内容で記録する\(333kcal\)/ })).toBeTruthy();
+});
+
+test("the menu for the current time of day comes first", () => {
+  // 時刻を夜にした画面と、朝にした画面で、並び順が変わる(夜の定番が先)
+  render(<MenuRecorder model={{ ...MODEL, menus: [MODEL.menus[1], MODEL.menus[0]] }} onSaved={vi.fn()} onOpenManager={vi.fn()} />);
+  const group = screen.getByRole("group", { name: "マイメニュー" });
+  const names = within(group).getAllByRole("button").map((button) => button.textContent);
+  // いまの時間帯(テストを動かす時刻)に合うメニューが先頭。どちらの時間帯でも、2つのメニューと「メニューを作る」が並ぶ
+  expect(names).toHaveLength(3);
+  expect(names.at(-1)).toContain("メニューを作る");
+});
+
+test("recording sends the day's foods and grams as menuItems, with the menu's id, and no photo is needed", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "m1", status: "confirmed" }), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const onSaved = vi.fn();
+  render(<MenuRecorder model={MODEL} onSaved={onSaved} onOpenManager={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /夜の定番/ }));
+  fireEvent.change(screen.getByLabelText("鶏むね(皮つき)の量(g)"), { target: { value: "250" } });
+  fireEvent.click(screen.getByRole("button", { name: /この内容で記録する/ }));
+
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/meals");
+  const form = init.body as FormData;
+  expect(form.get("menuId")).toBe("00000000-0000-4000-8000-000000000001");
+  expect(JSON.parse(String(form.get("menuItems")))).toEqual([
+    { foodCode: "11219", label: "鶏むね(皮つき)", grams: 250 },
+    { foodCode: "C1a2b3c4d", label: "シラチャー", grams: 15 },
+  ]);
+  expect(form.getAll("photo")).toHaveLength(0);
+  expect(form.get("mealType")).toBe("dinner");                  // メニューの食事の種類
+  expect(form.get("placeKind")).toBe("home");                    // 夜は家が既定
+  // 記録したあとは、メニューの選択が外れ、記録した旨が出る
+  expect(await screen.findByText(/「夜の定番」を 348kcal で記録しました/)).toBeTruthy();
+  expect(screen.queryByLabelText("鶏むね(皮つき)の量(g)")).toBeNull();
+});
+
+test("a failed recording keeps what was entered and says why", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "成分表に無い食品です: C1a2b3c4d" }), { status: 400 })));
+  const onSaved = vi.fn();
+  render(<MenuRecorder model={MODEL} onSaved={onSaved} onOpenManager={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /夜の定番/ }));
+  fireEvent.click(screen.getByRole("button", { name: /この内容で記録する/ }));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "成分表に無い食品です: C1a2b3c4d");
+  expect(onSaved).not.toHaveBeenCalled();
+  expect((screen.getByLabelText("鶏むね(皮つき)の量(g)") as HTMLInputElement).value).toBe("270");
+});
+
+test("with no menu yet, the recorder points to where to make one", () => {
+  const onOpenManager = vi.fn();
+  render(<MenuRecorder model={{ ...MODEL, menus: [] }} onSaved={vi.fn()} onOpenManager={onOpenManager} />);
+  fireEvent.click(screen.getByRole("button", { name: "メニューを作る" }));
+  expect(onOpenManager).toHaveBeenCalled();
+});
+
+test("the manager lists menus with their total kcal, and a new menu needs a name and a food before it can be saved", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.startsWith("/api/meals/foods")) return new Response(JSON.stringify({ foods: [{ foodCode: "04046", name: "糸引き納豆", per100: per100(184), custom: false }] }), { status: 200 });
+    return new Response(JSON.stringify({ id: "new" }), { status: 201 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const onChanged = vi.fn();
+  render(<MenuManager model={MODEL} onChanged={onChanged} />);
+  expect(screen.getByText(/夜の定番/, { selector: "strong" })).toBeTruthy();
+  expect(screen.getByText(/夜.*2品・374kcal・5回/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "＋ 新しいメニュー" }));
+  const save = screen.getByRole("button", { name: "保存する" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(screen.getByPlaceholderText("例: 夜の定番"), { target: { value: "朝の納豆" } });
+  expect(save.disabled).toBe(true);                                     // 食材がまだ
+
+  fireEvent.change(screen.getByLabelText("食品を探す"), { target: { value: "納豆" } });
+  fireEvent.click(screen.getByRole("button", { name: "探す" }));
+  fireEvent.click(await screen.findByRole("button", { name: /糸引き納豆/ }));
+  expect(screen.getByLabelText("糸引き納豆の量(g)")).toBeTruthy();
+  expect(save.disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText("糸引き納豆の量(g)"), { target: { value: "45" } });
+  fireEvent.click(save);
+
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+  expect(url).toBe("/api/meals/menus");
+  expect(JSON.parse(String(init.body))).toEqual({ name: "朝の納豆", mealType: "", items: [{ foodCode: "04046", label: "糸引き納豆", grams: 45 }] });
+});
+
+test("a custom food is made from a label: it needs a name and an energy, and sends per-serving values with the basis", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ foodCode: "Cabcdef12", per100: per100(100) }), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const onChanged = vi.fn();
+  render(<MenuManager model={MODEL} onChanged={onChanged} />);
+  fireEvent.click(screen.getByRole("button", { name: "＋ 自分の食品を足す" }));
+  const add = screen.getByRole("button", { name: "自分の食品として足す" }) as HTMLButtonElement;
+  expect(add.disabled).toBe(true);
+  fireEvent.change(screen.getByPlaceholderText("例: シラチャーソース(クライングタイガー)"), { target: { value: "シラチャー" } });
+  fireEvent.change(screen.getByLabelText(/栄養表示の基準量/), { target: { value: "15" } });
+  fireEvent.change(screen.getByLabelText(/エネルギー/), { target: { value: "15" } });
+  fireEvent.change(screen.getByLabelText(/ナトリウム/), { target: { value: "450" } });
+  expect(add.disabled).toBe(false);
+  fireEvent.click(add);
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/meals/custom-foods");
+  expect(JSON.parse(String(init.body))).toEqual({ name: "シラチャー", note: "", basisGrams: 15, values: { kcal: 15 }, sodiumMg: 450 });
+});

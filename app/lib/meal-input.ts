@@ -1,7 +1,7 @@
 /** 食事記録(/meals)の入力の検証と、時刻まわりの純関数。I/O は無い(単体テストが workerd 抜きで読み込める)。
  *  ブラウザの POST /api/meals と PUT /api/meals/:id、Mac の POST /api/meals/:id/analysis が、どれもここを通る。 */
 
-import { readNutrients, type Nutrients } from "./meal-nutrients.ts";
+import { emptyNutrients, readNutrients, type Nutrients } from "./meal-nutrients.ts";
 import { todoDate } from "./todo-date.ts";
 
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
@@ -291,3 +291,87 @@ export function normalizeFood(raw: unknown): FoodInput | null {
 }
 
 export const MAX_FOODS_PER_REQUEST = 40;
+
+/* ───────── マイメニュー・自分の食品 ───────── */
+
+export type MenuItemInput = { foodCode: string; label: string; grams: number };
+export type MenuInput = { name: string; mealType: MealType | ""; items: MenuItemInput[] };
+
+const FOOD_CODE = /^[0-9A-Za-z_-]{1,20}$/;
+
+/** 食材の並び(マイメニューの中身か、メニューから記録するときの、その日の食材とグラム)。成分表の食品番号と量だけを持つ */
+export function normalizeMenuItems(raw: unknown): { ok: true; items: MenuItemInput[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "itemsは配列で指定してください。" };
+  if (!raw.length) return { ok: false, error: "食材を1つ以上入れてください。" };
+  if (raw.length > MAX_ITEMS) return { ok: false, error: `食材は${MAX_ITEMS}個までです。` };
+  const items: MenuItemInput[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+    const foodCode = typeof record?.foodCode === "string" ? record.foodCode.trim() : "";
+    const label = text(record?.label, 100);
+    const grams = record?.grams;
+    if (!FOOD_CODE.test(foodCode)) return { ok: false, error: `items[${index}].foodCodeが正しくありません。` };
+    if (!label) return { ok: false, error: `items[${index}].labelが空です。` };
+    if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS) return { ok: false, error: `items[${index}].gramsは0より大きく${MAX_GRAMS}以下の数にしてください。` };
+    items.push({ foodCode, label, grams });
+  }
+  return { ok: true, items };
+}
+
+export function normalizeMenu(raw: unknown): { ok: true; menu: MenuInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "本文がオブジェクトではありません。" };
+  const record = raw as Record<string, unknown>;
+  const name = text(record.name, 60);
+  if (!name) return { ok: false, error: "メニューの名前を入れてください。" };
+  const mealType = record.mealType ?? "";
+  if (mealType !== "" && !MEAL_TYPES.includes(mealType as MealType)) return { ok: false, error: "mealTypeは breakfast・lunch・dinner・snack か空です。" };
+  const items = normalizeMenuItems(record.items);
+  if (!items.ok) return items;
+  return { ok: true, menu: { name, mealType: mealType as MealType | "", items: items.items } };
+}
+
+export type CustomFoodInput = { name: string; note: string; basisGrams: number; per100: Nutrients };
+
+/** 自分の食品(成分表に無い食品)。栄養表示の「基準量あたり」の値から、100gあたりを出す。
+ *  糖質は、書かれていなければ「炭水化物 − 食物繊維」。食塩相当量は、ナトリウム(mg)から換算する。表示に無い項目は 0 */
+export function normalizeCustomFood(raw: unknown): { ok: true; food: CustomFoodInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "本文がオブジェクトではありません。" };
+  const record = raw as Record<string, unknown>;
+  const name = text(record.name, 100);
+  if (!name) return { ok: false, error: "食品の名前を入れてください。" };
+  const basis = record.basisGrams;
+  if (typeof basis !== "number" || !Number.isFinite(basis) || basis < 1 || basis > 1000) return { ok: false, error: "基準量(g)は、1〜1000の数にしてください(栄養表示の「1食分」「100gあたり」の量)。" };
+  const values = record.values && typeof record.values === "object" && !Array.isArray(record.values) ? (record.values as Record<string, unknown>) : null;
+  if (!values) return { ok: false, error: "valuesが必要です。" };
+  const number = (key: string): number | null | "bad" => {
+    const value = values[key];
+    if (value === undefined || value === null || value === "") return null;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100_000 ? value : "bad";
+  };
+  const per: Record<string, number | null> = {};
+  for (const key of ["kcal", "protein", "fat", "carbs", "sugar", "fiber"]) {
+    const value = number(key);
+    if (value === "bad") return { ok: false, error: `${key}は0以上の数にしてください。` };
+    per[key] = value;
+  }
+  // ナトリウム(mg)は、values の中でも、本文の直下でも受ける
+  const sodiumRaw = record.sodiumMg ?? values.sodiumMg;
+  const sodium = sodiumRaw === undefined || sodiumRaw === null || sodiumRaw === "" ? null : typeof sodiumRaw === "number" && Number.isFinite(sodiumRaw) && sodiumRaw >= 0 && sodiumRaw <= 100_000 ? sodiumRaw : "bad";
+  if (sodium === "bad") return { ok: false, error: "sodiumMgは0以上の数にしてください。" };
+  if (per.kcal === null) return { ok: false, error: "エネルギー(kcal)は必須です。" };
+  const round3 = (value: number) => Math.round(value * 1000) / 1000;
+  const scale = (value: number | null) => (value === null ? 0 : round3((value * 100) / basis));
+  const carbs = scale(per.carbs);
+  const fiber = scale(per.fiber);
+  const result = emptyNutrients();
+  result.kcal = scale(per.kcal);
+  result.protein = scale(per.protein);
+  result.fat = scale(per.fat);
+  result.carbs = carbs;
+  result.fiber = fiber;
+  result.sugar = per.sugar === null ? Math.max(0, round3(carbs - fiber)) : scale(per.sugar);
+  result.salt = sodium === null ? 0 : round3(((sodium * 100) / basis) * 2.54 / 1000);
+  const checked = readNutrients(result);
+  if (!checked) return { ok: false, error: "100gあたりに直すと大きすぎる値があります。基準量(g)と値を確かめてください。" };
+  return { ok: true, food: { name, note: text(record.note, 200), basisGrams: basis, per100: checked } };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeNotes } from "../app/lib/meal-input.ts";
+import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
 import { emptyNutrients } from "../app/lib/meal-nutrients.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
@@ -155,5 +155,64 @@ describe("analysis notes (memo applied, assumptions, questions)", () => {
   test("badly shaped notes are refused", () => {
     expect(normalizeAnalysis({ status: "ready", items: [ITEM], notes: { questions: "豚ですか" } }).ok).toBe(false);
     expect(normalizeNotes([])).toBeNull();
+  });
+});
+
+describe("my menus", () => {
+  const ITEMS = [{ foodCode: "11219", label: "鶏むね(皮つき)", grams: 270 }, { foodCode: "C1a2b3c4d", label: "シラチャー", grams: 15 }];
+
+  test("accepts a menu and tidies the name", () => {
+    const result = normalizeMenu({ name: "  夜の\n定番 ", mealType: "dinner", items: ITEMS });
+    expect(result).toEqual({ ok: true, menu: { name: "夜の 定番", mealType: "dinner", items: ITEMS } });
+    expect(normalizeMenu({ name: "x", items: ITEMS }).menu.mealType).toBe("");
+  });
+
+  test.each([
+    ["no name", { name: " ", items: ITEMS }],
+    ["a bad meal type", { name: "x", mealType: "brunch", items: ITEMS }],
+    ["no items", { name: "x", items: [] }],
+    ["items that are not a list", { name: "x", items: "鶏" }],
+    ["a bad food code", { name: "x", items: [{ foodCode: "a b", label: "x", grams: 10 }] }],
+    ["an empty label", { name: "x", items: [{ foodCode: "1", label: " ", grams: 10 }] }],
+    ["zero grams", { name: "x", items: [{ foodCode: "1", label: "x", grams: 0 }] }],
+    ["too many items", { name: "x", items: Array.from({ length: 31 }, () => ITEMS[0]) }],
+    ["a non-object body", []],
+  ])("rejects %s", (_name, value) => {
+    expect(normalizeMenu(value).ok).toBe(false);
+  });
+
+  test("normalizeMenuItems is what a recording from a menu sends", () => {
+    expect(normalizeMenuItems(ITEMS).ok).toBe(true);
+    expect(normalizeMenuItems([]).ok).toBe(false);
+  });
+});
+
+describe("custom foods (from a nutrition label)", () => {
+  test("converts the label's per-serving values to per 100 g, with sodium turned into salt", () => {
+    // 1食分15gあたり: 15kcal・炭水化物3.5g・食物繊維0.3g・ナトリウム450mg
+    const result = normalizeCustomFood({ name: "シラチャーソース", basisGrams: 15, values: { kcal: 15, protein: 0.3, fat: 0.1, carbs: 3.5, fiber: 0.3 }, sodiumMg: 450, note: "ボトルの表示" });
+    expect(result.ok).toBe(true);
+    expect(result.food.per100).toMatchObject({ kcal: 100, protein: 2, fat: 0.667, carbs: 23.333, fiber: 2, sugar: 21.333, vit_a: 0 });
+    expect(result.food.per100.salt).toBeCloseTo((450 * 100 / 15) * 2.54 / 1000, 2);
+    expect(result.food).toMatchObject({ name: "シラチャーソース", note: "ボトルの表示", basisGrams: 15 });
+  });
+
+  test("a written sugar is used as it is; a per-100g label is kept", () => {
+    const result = normalizeCustomFood({ name: "x", basisGrams: 100, values: { kcal: 106, carbs: 23.8, sugar: 21.1, fiber: 0 } });
+    expect(result.food.per100).toMatchObject({ kcal: 106, carbs: 23.8, sugar: 21.1, salt: 0 });
+  });
+
+  test.each([
+    ["no name", { name: "", basisGrams: 100, values: { kcal: 1 } }],
+    ["no energy", { name: "x", basisGrams: 100, values: { protein: 1 } }],
+    ["a zero basis", { name: "x", basisGrams: 0, values: { kcal: 1 } }],
+    ["a huge basis", { name: "x", basisGrams: 5000, values: { kcal: 1 } }],
+    ["a negative value", { name: "x", basisGrams: 100, values: { kcal: -1 } }],
+    ["a text value", { name: "x", basisGrams: 100, values: { kcal: "100" } }],
+    ["a negative sodium", { name: "x", basisGrams: 100, values: { kcal: 1 }, sodiumMg: -5 }],
+    ["values that blow up per 100 g", { name: "x", basisGrams: 1, values: { kcal: 50000 } }],
+    ["no values", { name: "x", basisGrams: 100 }],
+  ])("rejects %s", (_name, value) => {
+    expect(normalizeCustomFood(value).ok).toBe(false);
   });
 });
