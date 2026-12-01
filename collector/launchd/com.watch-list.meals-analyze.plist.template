@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.watch-list.meals-analyze</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/python3</string>
+    <string>-m</string>
+    <string>meals.analyze</string>
+  </array>
+  <!-- 5分ごと。解析待ちが無ければ、Portal に1回問い合わせるだけで終わる。前回の解析が続いていれば、何もせず終わる(analyze.py のロック) -->
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>WorkingDirectory</key>
+  <string>__PROJECT_ROOT__/collector</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PORTAL_URL</key>
+    <string>https://dashboard.hiraku00.workers.dev</string>
+    <key>PORTAL_SYNC_CLIENT_ID</key>
+    <string>f47d396cd28306989ca5737cce5a006c.access</string>
+    <!-- launchd の PATH には claude(/opt/homebrew/bin)が入っていない -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__PROJECT_ROOT__/collector/data/meals/launchd.stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PROJECT_ROOT__/collector/data/meals/launchd.stderr.log</string>
+</dict>
+</plist>

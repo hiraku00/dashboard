@@ -1,0 +1,193 @@
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, test } from "vitest";
+import { ensureSchema } from "@/db";
+import { GET as listGet, POST as createPost } from "@/app/api/meals/route";
+import { GET as pendingGet } from "@/app/api/meals/pending/route";
+import { DELETE as mealDelete, POST as mealPost, PUT as mealPut } from "@/app/api/meals/[id]/route";
+import { POST as analysisPost } from "@/app/api/meals/[id]/analysis/route";
+import { GET as photoGet } from "@/app/api/meals/photos/[id]/route";
+import { GET as foodsGet, POST as foodsPost } from "@/app/api/meals/foods/route";
+import { emptyNutrients } from "@/app/lib/meal-nutrients";
+
+// 食事記録のAPI: 写真つきで記録 → Mac が取りに来る(Service Token だけ) → 解析結果を戻す → 画面で直して確定、の流れと、
+// 確定したものを解析結果で上書きしないこと・栄養の合計をサーバーが計算し直すことを、実際の(ephemeralな)D1とR2で確かめる。
+
+beforeAll(async () => {
+  await ensureSchema({ seed: false });
+});
+
+const assertion = (payload: Record<string, unknown>) => {
+  const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return `${part({ alg: "RS256", kid: "test" })}.${part(payload)}.signature`;
+};
+const SERVICE = { "cf-access-jwt-assertion": assertion({ common_name: "test-client.access", sub: "" }) };
+const BROWSER = { "cf-access-jwt-assertion": assertion({ email: "someone@example.com", sub: "user" }) };
+
+// 応答の本文。テストが中身を辿るので、値の型は緩くしておく
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>;
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+const context = (id: string) => ({ params: Promise.resolve({ id }) });
+const json = (method: string, body: unknown, headers: Record<string, string> = BROWSER) =>
+  new Request("http://x/api", { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+async function record(fields: Record<string, string> = {}, photos: Uint8Array[] = [JPEG]) {
+  const form = new FormData();
+  const values = { eatenAt: "2026-12-01T12:10:00+07:00", mealType: "lunch", placeKind: "out", placeName: "ร้านป้า", note: "", ...fields };
+  for (const [key, value] of Object.entries(values)) form.set(key, value);
+  for (const bytes of photos) form.append("photo", new File([bytes.buffer.slice(0) as ArrayBuffer], "meal.jpg", { type: "image/jpeg" }));
+  const response = await createPost(new Request("http://x/api/meals", { method: "POST", headers: BROWSER, body: form }));
+  return { response, body: (await response.json()) as Json };
+}
+
+const GAPAO = {
+  name: "ガパオライス", nameTh: "ข้าวกะเพรา", grams: 350, source: "estimate", confidence: 0.8, portionNote: "皿25cm",
+  per100: { ...emptyNutrients(), kcal: 150, protein: 6 }, ingredients: [{ label: "精白米 めし", grams: 200, foodCode: "01088" }],
+};
+
+async function claim(): Promise<Json[]> {
+  const response = await pendingGet(new Request("http://x/api/meals/pending?limit=5", { headers: SERVICE }));
+  expect(response.status).toBe(200);
+  return ((await response.json()) as Json).meals;
+}
+
+describe("recording a meal", () => {
+  test("stores the meal and its photo, derives the Bangkok day, and serves the photo back", async () => {
+    const { response, body } = await record();
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ day: "2026-12-01", status: "pending" });
+    const row = await env.DB.prepare("SELECT eaten_at, status, place_name FROM meals WHERE id = ?").bind(body.id).first();
+    expect(row).toEqual({ eaten_at: "2026-12-01T05:10:00.000Z", status: "pending", place_name: "ร้านป้า" });
+    const photo = await env.DB.prepare("SELECT id FROM meal_photos WHERE meal_id = ?").bind(body.id).first<{ id: string }>();
+    const served = await photoGet(new Request("http://x"), context(photo!.id));
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(JPEG);
+    const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    expect(model.meals.map((meal: Json) => meal.id)).toContain(body.id);
+  });
+
+  test("refuses a missing photo, too many photos, and a file that is not a JPEG", async () => {
+    expect((await record({}, [])).response.status).toBe(400);
+    expect((await record({}, [JPEG, JPEG, JPEG, JPEG, JPEG])).response.status).toBe(400);
+    expect((await record({}, [new TextEncoder().encode("<script>")])).response.status).toBe(415);
+    expect((await record({ mealType: "brunch" })).response.status).toBe(400);
+  });
+});
+
+describe("the Mac analysis loop", () => {
+  test("only a service token can claim, and a claimed meal is not handed out twice", async () => {
+    const { body } = await record({ placeName: "ร้านลุง" });
+    const denied = await pendingGet(new Request("http://x/api/meals/pending", { headers: BROWSER }));
+    expect(denied.status).toBe(403);
+    const first = await claim();
+    expect(first.map((meal) => meal.id)).toContain(body.id);
+    const mine = first.find((meal) => meal.id === body.id)!;
+    expect(mine).toMatchObject({ placeKind: "out", placeName: "ร้านลุง", pastItems: [] });
+    expect(mine.photos).toHaveLength(1);
+    expect((await claim()).map((meal) => meal.id)).not.toContain(body.id);
+  });
+
+  test("a claimed meal that never comes back is handed out again after 30 minutes", async () => {
+    const { body } = await record();
+    await claim();
+    await env.DB.prepare("UPDATE meals SET claimed_at = ? WHERE id = ?").bind(new Date(Date.now() - 31 * 60_000).toISOString(), body.id).run();
+    expect((await claim()).map((meal) => meal.id)).toContain(body.id);
+  });
+
+  test("saves a result, then the person fixes and confirms it; the server recomputes the totals", async () => {
+    const { body } = await record();
+    await claim();
+    const saved = await analysisPost(json("POST", { status: "ready", items: [GAPAO], model: "test-model", seconds: 12, raw: "{}" }, SERVICE), context(body.id));
+    expect(saved.status).toBe(200);
+    let model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    let meal = model.meals.find((entry: Json) => entry.id === body.id);
+    expect(meal).toMatchObject({ status: "ready" });
+    expect(meal.totals.kcal).toBe(525);
+    expect(meal.items[0]).toMatchObject({ name: "ガパオライス", nameTh: "ข้าวกะเพรา", grams: 350 });
+
+    // 画面で 250g に直して確定する。クライアントが nutrients/totals を付けてきても、使わない
+    const edited = await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 250, source: "manual", nutrients: { kcal: 99999 }, totals: { kcal: 99999 } }], confirm: true, note: "辛め" }), context(body.id));
+    expect(edited.status).toBe(200);
+    model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    meal = model.meals.find((entry: Json) => entry.id === body.id);
+    expect(meal).toMatchObject({ status: "confirmed", note: "辛め" });
+    expect(meal.totals.kcal).toBe(375);
+    const stored = await env.DB.prepare("SELECT totals FROM meals WHERE id = ?").bind(body.id).first<{ totals: string }>();
+    expect(JSON.parse(stored!.totals).kcal).toBe(375);
+    const log = await env.DB.prepare("SELECT status, model, seconds FROM meal_analyses WHERE meal_id = ?").bind(body.id).first();
+    expect(log).toEqual({ status: "ready", model: "test-model", seconds: 12 });
+
+    // 確定したものを、遅れて届いた解析結果で上書きしない
+    const late = await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect(late.status).toBe(409);
+  });
+
+  test("a failed analysis shows its reason, can be fixed by hand, and can be analysed again", async () => {
+    const { body } = await record();
+    await claim();
+    expect((await analysisPost(json("POST", { status: "failed", error: "claudeが時間切れでした" }, SERVICE), context(body.id))).status).toBe(200);
+    const row = await env.DB.prepare("SELECT status, error FROM meals WHERE id = ?").bind(body.id).first();
+    expect(row).toEqual({ status: "failed", error: "claudeが時間切れでした" });
+    // 手で品目を入れて確定できる
+    expect((await mealPut(json("PUT", { items: [{ ...GAPAO, source: "manual" }], confirm: true }), context(body.id))).status).toBe(200);
+    // もう一度解析する
+    expect((await mealPost(json("POST", { action: "reanalyze" }), context(body.id))).status).toBe(200);
+    expect((await env.DB.prepare("SELECT status FROM meals WHERE id = ?").bind(body.id).first<{ status: string }>())!.status).toBe("pending");
+  });
+
+  test("the analysis endpoint refuses a browser, a bad result and an unknown meal", async () => {
+    const { body } = await record();
+    await claim();
+    expect((await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, BROWSER), context(body.id))).status).toBe(403);
+    expect((await analysisPost(json("POST", { status: "ready", items: [{ ...GAPAO, grams: -5 }] }, SERVICE), context(body.id))).status).toBe(400);
+    expect((await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(crypto.randomUUID()))).status).toBe(404);
+  });
+
+  test("a meal still being analysed cannot be edited, and an empty meal cannot be confirmed", async () => {
+    const { body } = await record();
+    await claim();
+    expect((await mealPut(json("PUT", { items: [GAPAO] }), context(body.id))).status).toBe(409);
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect((await mealPut(json("PUT", { items: [], confirm: true }), context(body.id))).status).toBe(400);
+  });
+});
+
+describe("past meals at the same place", () => {
+  test("a confirmed meal at the shop is passed to the next analysis as a hint", async () => {
+    const place = `ร้านทดสอบ${crypto.randomUUID().slice(0, 6)}`;
+    const first = await record({ placeName: place });
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(first.body.id));
+    await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 300, source: "manual" }], confirm: true }), context(first.body.id));
+    const second = await record({ placeName: place });
+    const claimed = await claim();
+    expect(claimed.find((meal) => meal.id === second.body.id)!.pastItems).toEqual([{ name: "ガパオライス", grams: 300 }]);
+  });
+});
+
+describe("deleting a meal", () => {
+  test("hides it from the list and its photo", async () => {
+    const { body } = await record();
+    const photo = await env.DB.prepare("SELECT id FROM meal_photos WHERE meal_id = ?").bind(body.id).first<{ id: string }>();
+    expect(((await (await mealDelete(new Request("http://x", { method: "DELETE" }), context(body.id))).json()) as Json).deleted).toBe(true);
+    const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    expect(model.meals.map((meal: Json) => meal.id)).not.toContain(body.id);
+    expect((await photoGet(new Request("http://x"), context(photo!.id))).status).toBe(404);
+  });
+});
+
+describe("the food composition table", () => {
+  test("is imported by a service token (re-sending overwrites) and searched by name", async () => {
+    const food = (name: string, kcal: number) => ({ foodCode: "T01088", name, values: { kcal, protein: 2.5 } });
+    expect((await foodsPost(json("POST", { foods: [food("水稲めし 精白米", 156)] }, BROWSER))).status).toBe(403);
+    expect((await foodsPost(json("POST", { foods: [food("水稲めし 精白米", 156)] }, SERVICE))).status).toBe(200);
+    expect((await foodsPost(json("POST", { foods: [food("水稲めし 精白米", 157)] }, SERVICE))).status).toBe(200);
+    expect((await foodsPost(json("POST", { foods: [{ foodCode: "x y", name: "bad", values: {} }] }, SERVICE))).status).toBe(400);
+    const found = (await (await foodsGet(new Request("http://x/api/meals/foods?q=精白米"))).json()) as Json;
+    expect(found.foods).toHaveLength(1);
+    expect(found.foods[0]).toMatchObject({ foodCode: "T01088", name: "水稲めし 精白米", per100: { kcal: 157, protein: 2.5, fat: 0 } });
+    // LIKE の特殊文字は文字として探す
+    expect(((await (await foodsGet(new Request("http://x/api/meals/foods?q=%25"))).json()) as Json).foods).toEqual([]);
+  });
+});

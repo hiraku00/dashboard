@@ -34,6 +34,29 @@ python3 -m pytest tests                            # collectorのテスト
 
 実行中はマウスでLINEを操作するので、数分間Macを触らないでください。マウスやキーボードを操作すると、その場で中断します（次回はその続きから始まります）。LINEでオープンチャットを開き、ノートウィンドウを表示してから実行します。
 
+## 食事記録（meals）
+
+`meals/` は、Portalの `/meals` で記録された食事の写真を、`claude -p`（Claudeのサブスクリプション。API料金なし）で読んで料理・食材・量を出し、栄養を成分表から計算してPortalへ戻します。設計は [docs/meal-log-design.md](../docs/meal-log-design.md)。標準ライブラリだけで動きます（追加のpipは不要）。
+
+```bash
+cd collector
+# 初回: 日本食品標準成分表(八訂)増補2023 の Excel(「表全体」のシート)から、解析用のCSV(data/meals/foods.csv)を作り、画面の食品検索用にPortalへ送る
+python3 -m meals.import_foods 成分表.xlsx --dry-run      # CSVだけ作って、件数と数件を表示
+PORTAL_URL=https://dashboard.hiraku00.workers.dev PORTAL_SYNC_CLIENT_ID='…' python3 -m meals.import_foods 成分表.xlsx
+
+# Portalを使わず、手元の写真を試す(結果を表示するだけ)
+python3 -m meals.analyze --local 写真.jpg --type lunch --place 店名
+
+# 解析待ちをPortalから取って解析する(launchdが5分ごとに呼ぶ)
+PORTAL_URL=… PORTAL_SYNC_CLIENT_ID='…' python3 -m meals.analyze
+sh scripts/install_meals_launchd.sh                      # launchdに登録(成分表を作ってから)
+python3 -m pytest tests/test_meals.py                    # テスト
+```
+
+- 認証: Portalへは manage-asset と同じ Service Token(Keychain `manage-asset:portal-sync`)。Claudeは auto-daily-report と同じ長期トークン(Keychain `auto-daily-report-claude-oauth-token`)で、`ANTHROPIC_API_KEY` は外して呼びます(従量課金にならないように)。
+- Claudeに渡すツールは Read(写真)と Grep(成分表の一覧)だけです。書き込み・コマンド実行・Web・MCPは渡しません。
+- Macが寝ている間は解析が進みません(写真の保存・記録は、その場で済みます)。解析中のまま30分戻らない食事は、解析待ちに戻ります。
+
 ## 初回セットアップ
 
 ```bash

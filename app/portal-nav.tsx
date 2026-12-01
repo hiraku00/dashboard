@@ -24,6 +24,7 @@ export function PortalNav({ active }: { active?: string }) {
     ["/todo", "To Do"],
     ["/daily-report", "日報"],
     ["/morning-page", "モーニングページ"],
+    ["/meals", "食事"],
     ["/settings/storage", "使用量"],
   ] as const;
   return (

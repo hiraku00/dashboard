@@ -1,0 +1,137 @@
+/** 食事記録の画面の形(サーバーが D1 から組み立て、クライアントが描く)。I/O の無い型と純関数だけ。 */
+
+import { emptyNutrients, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
+import type { Ingredient, ItemSource, MealType, PlaceKind } from "./meal-input.ts";
+
+export type MealStatus = "pending" | "analyzing" | "ready" | "failed" | "confirmed";
+
+export const STATUS_LABEL: Record<MealStatus, string> = {
+  pending: "解析待ち",
+  analyzing: "解析中",
+  ready: "確認待ち",
+  failed: "解析できませんでした",
+  confirmed: "確定",
+};
+
+export type MealItemView = {
+  id: string;
+  name: string;
+  nameTh: string;
+  grams: number;
+  source: ItemSource;
+  confidence: number | null;
+  portionNote: string;
+  per100: Nutrients;
+  ingredients: Ingredient[];
+};
+
+export type MealView = {
+  id: string;
+  eatenAt: string;
+  day: string;
+  mealType: MealType;
+  placeKind: PlaceKind;
+  placeName: string;
+  status: MealStatus;
+  error: string;
+  note: string;
+  photoIds: string[];
+  items: MealItemView[];
+  totals: Nutrients;
+};
+
+export type MealsModel = {
+  today: string;
+  day: string;
+  /** 最近行った店の名前(新しい順。店の名前を入れるときの候補) */
+  recentPlaces: string[];
+  /** その日の食事(時刻順) */
+  meals: MealView[];
+  /** 解析待ち・解析中・確認待ち・失敗の食事(新しい順、日をまたいで) */
+  inbox: MealView[];
+};
+
+export type MealRow = Record<string, unknown>;
+
+function parseIngredients(raw: unknown): Ingredient[] {
+  try {
+    const parsed = JSON.parse(String(raw ?? "[]"));
+    return Array.isArray(parsed)
+      ? parsed.map((entry) => ({ label: String(entry.label ?? ""), grams: Number(entry.grams) || 0, foodCode: typeof entry.foodCode === "string" ? entry.foodCode : null }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 品目の量(g)に100gあたりの値を掛ける。画面で g を直したときも、保存するときも同じ式 */
+export function itemNutrients(item: Pick<MealItemView, "grams" | "per100">): Nutrients {
+  return scaleNutrients(item.per100, item.grams);
+}
+
+export function itemTotals(items: Pick<MealItemView, "grams" | "per100">[]): Nutrients {
+  return sumNutrients(items.map(itemNutrients));
+}
+
+/** meals の行と、その食事の写真・品目から、画面の形を作る */
+export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow[]): MealView {
+  const items = itemRows.map((item): MealItemView => ({
+    id: String(item.id),
+    name: String(item.name),
+    nameTh: String(item.name_th ?? ""),
+    grams: Number(item.grams),
+    source: item.source as ItemSource,
+    confidence: item.confidence === null || item.confidence === undefined ? null : Number(item.confidence),
+    portionNote: String(item.portion_note ?? ""),
+    per100: readNutrients(item.per100) ?? emptyNutrients(),
+    ingredients: parseIngredients(item.ingredients),
+  }));
+  return {
+    id: String(row.id),
+    eatenAt: String(row.eaten_at),
+    day: String(row.day),
+    mealType: row.meal_type as MealType,
+    placeKind: row.place_kind as PlaceKind,
+    placeName: String(row.place_name ?? ""),
+    status: row.status as MealStatus,
+    error: String(row.error ?? ""),
+    note: String(row.note ?? ""),
+    photoIds,
+    items,
+    totals: itemTotals(items),
+  };
+}
+
+/** 解析が終わっていて、栄養の合計に数える食事(確認待ちも、推定の値として数える) */
+export function countsInTotals(meal: Pick<MealView, "status">): boolean {
+  return meal.status === "ready" || meal.status === "confirmed";
+}
+
+export function dayTotals(meals: Pick<MealView, "status" | "totals">[]): Nutrients {
+  return sumNutrients(meals.filter(countsInTotals).map((meal) => meal.totals));
+}
+
+/** 日付(YYYY-MM-DD)を日数ずらす(カレンダー上の計算なので、タイムゾーンは関係しない) */
+export function shiftDay(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function timeLabel(eatenAt: string): string {
+  return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(eatenAt));
+}
+
+const BANGKOK_PARTS = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** 時刻を Asia/Bangkok の "YYYY-MM-DDTHH:mm" にする(フォームの「食べた時刻」。送るときに +07:00 を付ける) */
+export function bangkokLocal(date: Date): string {
+  const parts = BANGKOK_PARTS.formatToParts(date);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${value("year")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}`;
+}
+
+/** "YYYY-MM-DDTHH:mm"(Asia/Bangkok)をタイムゾーン付きの ISO にする */
+export function bangkokLocalToIso(local: string): string {
+  return `${local.length === 16 ? `${local}:00` : local}+07:00`;
+}
