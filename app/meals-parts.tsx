@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { TakenAtSource } from "./lib/exif";
-import type { PlaceKind } from "./lib/meal-input";
+import { MEAL_TYPE_LABEL, type MealType, type PlaceKind } from "./lib/meal-input";
 import type { RecentPlace } from "./lib/meal-model";
 import type { Nutrients } from "./lib/meal-nutrients";
 
@@ -18,6 +18,22 @@ export const TAKEN_AT_NOTE: Record<TakenAtSource, string> = {
 export async function errorOf(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
   return body?.error ?? fallback;
+}
+
+/** 畳んだ「詳細」の1行の要約: 時刻・食事の種類・場所(例「12/1 12:10・昼食・家」) */
+export function whenSummary(eatenAt: string, mealType: MealType, place: { kind: PlaceKind; name: string }): string {
+  const date = `${Number(eatenAt.slice(5, 7))}/${Number(eatenAt.slice(8, 10))} ${eatenAt.slice(11, 16)}`;
+  return `${date}・${MEAL_TYPE_LABEL[mealType]}・${place.kind === "out" ? (place.name.trim() || "外食") : "家"}`;
+}
+
+/** 普段は畳んでおく入力(時刻・場所・メモなど)。畳んだままでも、いまの値が1行で見える */
+export function MoreDetails({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="ml-more">
+      <summary><span>詳細(時刻・場所など)</span><small>{summary}</small></summary>
+      <div className="ml-more-body">{children}</div>
+    </details>
+  );
 }
 
 export function Panel({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {

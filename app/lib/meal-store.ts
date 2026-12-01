@@ -171,6 +171,26 @@ export async function photoObject(id: string): Promise<{ key: string; contentTyp
   return row ? { key: row.r2_key, contentType: row.content_type } : null;
 }
 
+/** 写真を1枚だけ残す(判定用に複数撮ったあと、記録用には1枚で足りるとき)。ほかの写真は、記録と R2 から消す(元には戻せない)。
+ *  解析待ち・解析中の食事は、解析に写真が要るので断る。 */
+export async function keepOnlyPhoto(mealId: string, photoId: string): Promise<"ok" | "notfound" | "busy"> {
+  const meal = await env.DB.prepare("SELECT status FROM meals WHERE id = ? AND deleted_at IS NULL").bind(mealId).first<{ status: string }>();
+  if (!meal) return "notfound";
+  if (meal.status === "pending" || meal.status === "analyzing") return "busy";
+  const photos = (await env.DB.prepare("SELECT id, r2_key FROM meal_photos WHERE meal_id = ? ORDER BY position").bind(mealId).all<{ id: string; r2_key: string }>()).results ?? [];
+  if (!photos.some((photo) => photo.id === photoId)) return "notfound";
+  const others = photos.filter((photo) => photo.id !== photoId);
+  if (!others.length) return "ok";
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    ...others.map((photo) => env.DB.prepare("DELETE FROM meal_photos WHERE id = ? AND meal_id = ?").bind(photo.id, mealId)),
+    env.DB.prepare("UPDATE meal_photos SET position = 0 WHERE id = ? AND meal_id = ?").bind(photoId, mealId),
+    ...others.map((photo) => env.DB.prepare("UPDATE storage_objects SET deleted_at = ? WHERE object_key = ? AND deleted_at IS NULL").bind(now, photo.r2_key)),
+  ]);
+  if (env.FILES) await env.FILES.delete(others.map((photo) => photo.r2_key));
+  return "ok";
+}
+
 /** 編集の前に、いまの食事の値(時刻・食事の種類・場所・メモ)を読む。部分的な更新を、いまの値に重ねるため */
 export async function currentMealFields(id: string): Promise<{ eatenAt: string; mealType: string; placeKind: string; placeName: string; placeUrl: string; note: string } | null> {
   const row = await env.DB.prepare("SELECT eaten_at, meal_type, place_kind, place_name, place_url, note FROM meals WHERE id = ? AND deleted_at IS NULL")
