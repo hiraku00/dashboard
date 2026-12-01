@@ -1407,5 +1407,42 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .ml-basis p { margin:0; color:var(--muted); }
 .ml-eaten { color:var(--blue-strong)!important; }
 .ml-flag { color:var(--danger)!important; line-height:1.5; }
+/* マイメニュー(app/meals-menu.tsx): 食材の行は、量を −10/＋10 と直接入力で、片手で直せる */
+.ml-menu-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.ml-menu-chips button { display:inline-flex; align-items:center; gap:6px; min-height:42px; border:1px solid var(--line-strong); border-radius:12px; background:#fff; padding:6px 16px; color:var(--ink); font-size:15px; font-weight:700; }
+.ml-menu-chips button small { color:var(--muted); font-size:11px; font-weight:650; }
+.ml-menu-chips button:hover:not(:disabled) { background:var(--blue-soft); }
+.ml-menu-chips button.is-current { border-color:var(--blue); background:var(--blue); color:#fff; }
+.ml-menu-chips button.is-current small { color:rgba(255,255,255,.85); }
+.ml-menu-chips .ml-menu-new { border-style:dashed; background:transparent; color:var(--blue-strong); }
+.ml-ings { display:grid; gap:2px; margin:0; padding:0; list-style:none; }
+.ml-ing { display:grid; grid-template-columns:minmax(0,1fr) auto auto 32px; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); }
+.ml-ing-name { font-size:14px; font-weight:650; overflow-wrap:anywhere; }
+.ml-stepper { display:inline-flex; align-items:center; gap:4px; }
+.ml-stepper button { width:34px; height:34px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; color:var(--ink); font-size:18px; line-height:1; }
+.ml-stepper button:disabled { color:var(--faint); }
+.ml-stepper input { width:64px; min-height:34px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; padding:2px 6px; color:var(--ink); font-size:16px; font-weight:650; text-align:center; font-variant-numeric:tabular-nums; }
+.ml-ing-unit { color:var(--muted); font-size:12px; }
+.ml-ing-kcal { min-width:52px; text-align:right; font-size:15px; font-weight:750; font-variant-numeric:tabular-nums; }
+.ml-ing-kcal small { margin-left:2px; color:var(--muted); font-size:10px; font-weight:400; }
+.ml-ing-remove { width:32px; height:32px; border:0; border-radius:8px; background:transparent; color:var(--faint); font-size:14px; }
+.ml-ing-remove:hover:not(:disabled) { background:rgba(197,42,55,.1); color:var(--danger); }
+.ml-macro { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; padding:10px 12px; border-radius:12px; background:var(--blue-soft); color:#414148; font-size:13px; }
+.ml-macro strong { color:var(--ink); font-size:24px; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+.ml-macro strong small { color:var(--muted); font-size:12px; font-weight:400; letter-spacing:0; }
+.ml-menu-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+.ml-menu-list>li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:rgba(255,255,255,.7); }
+.ml-menu-list>li>div:first-child { display:grid; flex:1; gap:2px; min-width:200px; }
+.ml-menu-list span { color:var(--muted); font-size:12px; }
+.ml-menu-list small { color:var(--muted); font-size:12px; line-height:1.5; }
+.ml-menu-actions { display:inline-flex; gap:4px; }
+.ml-menu-edit { flex-basis:100%; }
+.ml-custom-form { display:grid; gap:10px; padding:12px; border-radius:12px; background:rgba(60,60,67,.035); }
+.ml-custom-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px 12px; }
+.ml-unit { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:12px; font-weight:400; }
+.ml-custom-form input[type="number"],.ml-custom-form input[type="text"] { min-height:40px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; padding:6px 10px; color:var(--ink); font-size:16px; font-weight:400; }
+.ml-unit input { width:100%; min-width:0; }
+.ml-custom-badge { margin-right:6px; border-radius:5px; background:rgba(22,130,74,.12); padding:2px 6px; color:var(--good); font-size:10px; font-weight:750; }
+@media (max-width:600px) { .ml-ing { grid-template-columns:minmax(0,1fr) auto 32px; } .ml-ing-kcal { grid-column:2; grid-row:1; } .ml-stepper { grid-column:1 / span 3; grid-row:2; justify-self:start; } .ml-ing-name { grid-column:1; } .ml-ing-remove { grid-column:3; grid-row:1; } }
 /* iPhone の Safari は16px未満の入力欄を押すと拡大するので、記録まわりの入力は16pxにそろえる */
 @media (max-width:600px) { .ml-field input[type="text"],.ml-search input[type="search"],.ml-items input { font-size:16px; } }

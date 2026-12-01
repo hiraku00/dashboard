@@ -15,7 +15,8 @@ export default async function MealsPage({ searchParams }: { searchParams?: Promi
   const today = todoDate();
   const requested = first(params.date);
   const day = isMealDay(requested) ? requested : today;
-  const tab = first(params.tab) === "day" ? "day" : "log";
+  const requestedTab = first(params.tab);
+  const tab = requestedTab === "day" || requestedTab === "menu" ? requestedTab : "log";
 
   let model: MealsModel | null = null;
   try {

@@ -3,15 +3,18 @@
 
 import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
-import { sumNutrients, scaleNutrients, type Nutrients } from "./meal-nutrients.ts";
-import type { AnalysisNotes, FoodInput, MealFields, MealItemInput } from "./meal-input.ts";
+import { EMPTY_DETAIL, type AnalysisNotes, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput } from "./meal-input.ts";
+import { readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
 const STALE_CLAIM_MS = 30 * 60_000;
 
 type PhotoUpload = { bytes: ArrayBuffer; takenAt: string | null };
 
-export async function createMeal(fields: MealFields, photos: PhotoUpload[]): Promise<{ id: string }> {
+/** マイメニューからの記録: 食材ごとの品目(成分表の値から計算済み)。解析を通さず、確定で保存する */
+export type MenuMeal = { items: MealItemInput[]; menuId: string | null };
+
+export async function createMeal(fields: MealFields, photos: PhotoUpload[], menuMeal?: MenuMeal): Promise<{ id: string }> {
   const id = crypto.randomUUID();
   const year = fields.eatenAt.slice(0, 4);
   const now = new Date().toISOString();
@@ -24,10 +27,14 @@ export async function createMeal(fields: MealFields, photos: PhotoUpload[]): Pro
     used = result.usedBytes;
     stored.push({ id: photoId, key, bytes: photo.bytes.byteLength, takenAt: photo.takenAt });
   }
+  const built = menuMeal ? itemStatements(id, menuMeal.items) : null;
   const statements = [
     env.DB.prepare(`INSERT INTO meals (id,eaten_at,day,meal_type,place_kind,place_name,place_url,place_lat,place_lng,status,error,note,totals,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?, 'pending','',?,'{}',?,?)`)
-      .bind(id, fields.eatenAt, fields.day, fields.mealType, fields.placeKind, fields.placeName, fields.placeUrl, fields.placeLat, fields.placeLng, fields.note, now, now),
+      VALUES (?,?,?,?,?,?,?,?,?,?,'',?,?,?,?)`)
+      .bind(id, fields.eatenAt, fields.day, fields.mealType, fields.placeKind, fields.placeName, fields.placeUrl, fields.placeLat, fields.placeLng,
+        built ? "confirmed" : "pending", fields.note, JSON.stringify(built ? built.totals : {}), now, now),
+    ...(built ? built.statements : []),
+    ...(menuMeal?.menuId ? [env.DB.prepare("UPDATE my_menus SET use_count = use_count + 1, last_used_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, menuMeal.menuId)] : []),
     ...stored.map((photo, position) => env.DB.prepare("INSERT INTO meal_photos (id,meal_id,position,r2_key,content_type,bytes,taken_at) VALUES (?,?,?,?,'image/jpeg',?,?)")
       .bind(photo.id, id, position, photo.key, photo.bytes, photo.takenAt)),
   ];
@@ -181,4 +188,80 @@ export async function importFoods(foods: FoodInput[]): Promise<number> {
   const sql = `INSERT OR REPLACE INTO food_composition (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`;
   await env.DB.batch(foods.map((food) => env.DB.prepare(sql).bind(food.foodCode, food.name, ...FOOD_COLUMNS.map((key) => food.values[key]))));
   return foods.length;
+}
+
+/* ───────── マイメニュー・自分の食品 ───────── */
+
+/** 食品番号から、成分表(自分の食品を含む)の名前と100gあたりの値を引く */
+export async function foodsByCodes(codes: string[]): Promise<Map<string, Nutrients>> {
+  const result = new Map<string, Nutrients>();
+  const unique = [...new Set(codes)];
+  for (let start = 0; start < unique.length; start += 80) {
+    const chunk = unique.slice(start, start + 80);
+    const rows = (await env.DB.prepare(`SELECT * FROM food_composition WHERE food_code IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all<Record<string, unknown>>()).results ?? [];
+    for (const row of rows) {
+      const per100 = readNutrients(row);
+      if (per100) result.set(String(row.food_code), per100);
+    }
+  }
+  return result;
+}
+
+/** メニューの食材(食品番号とグラム)から、記録する品目を作る(栄養は成分表の値。無い食品番号があれば、その番号を返す) */
+export async function menuMealItems(items: MenuItemInput[]): Promise<{ ok: true; items: MealItemInput[] } | { ok: false; error: string }> {
+  const foods = await foodsByCodes(items.map((item) => item.foodCode));
+  const missing = [...new Set(items.filter((item) => !foods.has(item.foodCode)).map((item) => item.foodCode))];
+  if (missing.length) return { ok: false, error: `成分表に無い食品です: ${missing.join("、")}` };
+  return {
+    ok: true,
+    items: items.map((item) => ({
+      name: item.label,
+      nameTh: "",
+      grams: item.grams,
+      source: "my_food" as const,
+      confidence: null,
+      portionNote: "",
+      per100: foods.get(item.foodCode)!,
+      ingredients: [{ label: item.label, grams: item.grams, foodCode: item.foodCode }],
+      detail: { ...EMPTY_DETAIL },
+    })),
+  };
+}
+
+export async function saveMenu(id: string | null, menu: MenuInput): Promise<string | null> {
+  const now = new Date().toISOString();
+  if (!id) {
+    const newId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO my_menus (id,name,meal_type,items,created_at,updated_at) VALUES (?,?,?,?,?,?)")
+      .bind(newId, menu.name, menu.mealType, JSON.stringify(menu.items), now, now).run();
+    return newId;
+  }
+  const result = await env.DB.prepare("UPDATE my_menus SET name = ?, meal_type = ?, items = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+    .bind(menu.name, menu.mealType, JSON.stringify(menu.items), now, id).run();
+  return result.meta.changes ? id : null;
+}
+
+export async function deleteMenu(id: string): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = await env.DB.prepare("UPDATE my_menus SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, now, id).run();
+  return Boolean(result.meta.changes);
+}
+
+const FOOD_KEYS = ["kcal", "protein", "fat", "carbs", "sugar", "fiber", "salt", "vit_a", "vit_b1", "vit_b2", "vit_b6", "vit_b12", "vit_c", "vit_d", "vit_e", "potassium", "calcium", "magnesium", "iron"] as const;
+
+/** 自分の食品を足す(成分表の食品番号と区別するため、番号は C で始める)。番号を返す */
+export async function createCustomFood(food: CustomFoodInput): Promise<string> {
+  const code = `C${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  const columns = ["food_code", "name", ...FOOD_KEYS, "source", "note"];
+  await env.DB.prepare(`INSERT INTO food_composition (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`)
+    .bind(code, food.name, ...FOOD_KEYS.map((key) => food.per100[key]), "custom", food.note).run();
+  return code;
+}
+
+/** 自分の食品を直す(成分表の食品は直せない)。直したら true */
+export async function updateCustomFood(code: string, food: CustomFoodInput): Promise<boolean> {
+  const sets = ["name = ?", ...FOOD_KEYS.map((key) => `${key} = ?`), "note = ?"];
+  const result = await env.DB.prepare(`UPDATE food_composition SET ${sets.join(", ")} WHERE food_code = ? AND source = 'custom'`)
+    .bind(food.name, ...FOOD_KEYS.map((key) => food.per100[key]), food.note, code).run();
+  return Boolean(result.meta.changes);
 }

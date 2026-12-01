@@ -8,6 +8,10 @@ import { POST as analysisPost } from "@/app/api/meals/[id]/analysis/route";
 import { GET as photoGet } from "@/app/api/meals/photos/[id]/route";
 import { GET as foodsGet, POST as foodsPost } from "@/app/api/meals/foods/route";
 import { POST as placeLinkPost } from "@/app/api/meals/place-link/route";
+import { POST as menusPost } from "@/app/api/meals/menus/route";
+import { DELETE as menuDelete, PUT as menuPut } from "@/app/api/meals/menus/[id]/route";
+import { POST as customFoodPost } from "@/app/api/meals/custom-foods/route";
+import { PUT as customFoodPut } from "@/app/api/meals/custom-foods/[code]/route";
 import { emptyNutrients } from "@/app/lib/meal-nutrients";
 
 // 食事記録のAPI: 写真つきで記録 → Mac が取りに来る(Service Token だけ) → 解析結果を戻す → 画面で直して確定、の流れと、
@@ -277,6 +281,99 @@ describe("the shop's map link", () => {
   });
 });
 
+describe("my menus and my own foods", () => {
+  const ctx = (code: string) => ({ params: Promise.resolve({ code }) });
+  const model = async (date = "2026-12-01") => (await (await listGet(new Request(`http://x/api/meals?date=${date}`))).json()) as Json;
+
+  async function seedFoods() {
+    await foodsPost(json("POST", { foods: [
+      { foodCode: "M-CHICKEN", name: "若どり むね 皮つき 生", values: { kcal: 133, protein: 21.3, fat: 5.9 } },
+      { foodCode: "M-RICE", name: "水稲めし 精白米", values: { kcal: 156, protein: 2.5, carbs: 35.6 } },
+    ] }, SERVICE));
+  }
+
+  test("a custom food is made from a label (per serving → per 100 g), is found first in a search, and can be edited", async () => {
+    const created = await customFoodPost(json("POST", { name: "シラチャー(ボトル)", basisGrams: 15, values: { kcal: 15, carbs: 3.5, fiber: 0.3 }, sodiumMg: 450, note: "ボトルの表示 15gあたり" }));
+    expect(created.status).toBe(201);
+    const food = (await created.json()) as Json;
+    expect(food.foodCode).toMatch(/^C[0-9a-f]{8}$/);
+    expect(food.per100.kcal).toBe(100);
+    const found = (await (await foodsGet(new Request("http://x/api/meals/foods?q=シラチャー"))).json()) as Json;
+    expect(found.foods[0]).toMatchObject({ foodCode: food.foodCode, custom: true, note: "ボトルの表示 15gあたり", per100: { kcal: 100 } });
+    expect((await model()).customFoods.map((entry: Json) => entry.foodCode)).toContain(food.foodCode);
+
+    expect((await customFoodPut(json("PUT", { name: "シラチャー(ボトル)", basisGrams: 100, values: { kcal: 90 } }), ctx(food.foodCode))).status).toBe(200);
+    expect((await env.DB.prepare("SELECT kcal FROM food_composition WHERE food_code = ?").bind(food.foodCode).first<{ kcal: number }>())!.kcal).toBe(90);
+    // 成分表の食品は直せない・不正な値は断る
+    expect((await customFoodPut(json("PUT", { name: "x", basisGrams: 100, values: { kcal: 1 } }), ctx("M-RICE"))).status).toBe(404);
+    expect((await customFoodPost(json("POST", { name: "x", basisGrams: 100, values: {} }))).status).toBe(400);
+  });
+
+  test("a menu is created, listed with each food's values, edited and deleted", async () => {
+    await seedFoods();
+    const created = await menusPost(json("POST", { name: "夜の定番", mealType: "dinner", items: [{ foodCode: "M-CHICKEN", label: "鶏むね(皮つき)", grams: 270 }, { foodCode: "M-RICE", label: "ご飯", grams: 200 }] }));
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as Json;
+    let menu = (await model()).menus.find((entry: Json) => entry.id === id);
+    expect(menu).toMatchObject({ name: "夜の定番", mealType: "dinner", useCount: 0 });
+    expect(menu.items.map((item: Json) => [item.label, item.grams, item.per100.kcal])).toEqual([["鶏むね(皮つき)", 270, 133], ["ご飯", 200, 156]]);
+
+    expect((await menuPut(json("PUT", { name: "夜の定番(増量)", mealType: "dinner", items: [{ foodCode: "M-CHICKEN", label: "鶏むね(皮つき)", grams: 300 }] }), context(id))).status).toBe(200);
+    menu = (await model()).menus.find((entry: Json) => entry.id === id);
+    expect(menu).toMatchObject({ name: "夜の定番(増量)" });
+    expect(menu.items).toHaveLength(1);
+
+    // 成分表に無い食品・不正な本文は断る。無いメニューは404
+    expect((await menusPost(json("POST", { name: "x", items: [{ foodCode: "NOPE", label: "謎", grams: 10 }] }))).status).toBe(400);
+    expect((await menusPost(json("POST", { name: "", items: [] }))).status).toBe(400);
+    expect((await menuPut(json("PUT", { name: "x", items: [{ foodCode: "M-RICE", label: "ご飯", grams: 10 }] }), context(crypto.randomUUID()))).status).toBe(404);
+
+    expect(((await (await menuDelete(new Request("http://x", { method: "DELETE" }), context(id))).json()) as Json).deleted).toBe(true);
+    expect((await model()).menus.map((entry: Json) => entry.id)).not.toContain(id);
+  });
+
+  test("recording from a menu needs no photo or analysis: it is saved confirmed, with nutrients from the table at the day's grams, and counts the menu's use", async () => {
+    await seedFoods();
+    const { id } = (await (await menusPost(json("POST", { name: "記録用", mealType: "dinner", items: [{ foodCode: "M-CHICKEN", label: "鶏むね", grams: 270 }, { foodCode: "M-RICE", label: "ご飯", grams: 200 }] }))).json()) as Json;
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ eatenAt: "2026-12-01T20:00:00+07:00", mealType: "dinner", placeKind: "home", placeName: "", note: "今日は小さめ", menuId: id })) form.set(key, value);
+    // 鶏むねは今日は 250g に直した
+    form.set("menuItems", JSON.stringify([{ foodCode: "M-CHICKEN", label: "鶏むね", grams: 250 }, { foodCode: "M-RICE", label: "ご飯", grams: 200 }]));
+    const response = await createPost(new Request("http://x/api/meals", { method: "POST", headers: BROWSER, body: form }));
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as Json;
+    expect(body.status).toBe("confirmed");
+    const meal = (await model()).meals.find((entry: Json) => entry.id === body.id);
+    expect(meal).toMatchObject({ status: "confirmed", note: "今日は小さめ", photoIds: [] });
+    expect(meal.items.map((item: Json) => [item.name, item.grams, item.source])).toEqual([["鶏むね", 250, "my_food"], ["ご飯", 200, "my_food"]]);
+    expect(meal.totals.kcal).toBeCloseTo(133 * 2.5 + 156 * 2, 1);
+    expect((await model()).inbox.map((entry: Json) => entry.id)).not.toContain(body.id);
+    const used = await env.DB.prepare("SELECT use_count, last_used_at FROM my_menus WHERE id = ?").bind(id).first<{ use_count: number; last_used_at: string | null }>();
+    expect(used!.use_count).toBe(1);
+    expect(used!.last_used_at).not.toBeNull();
+    // 確定した、食材ごとの食事は、画面から「マイメニューに保存」できる形(食品番号つき)で返る
+    expect(meal.items[0].ingredients).toEqual([{ label: "鶏むね", grams: 250, foodCode: "M-CHICKEN" }]);
+  });
+
+  test("a recording from a menu refuses a food that is not in the table, bad JSON and an empty list; a photo is still optional but a meal needs one or the other", async () => {
+    const send = async (fields: Record<string, string>, extra?: (form: FormData) => void) => {
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ eatenAt: "2026-12-01T20:00:00+07:00", mealType: "dinner", placeKind: "home", ...fields })) form.set(key, value);
+      extra?.(form);
+      return createPost(new Request("http://x/api/meals", { method: "POST", headers: BROWSER, body: form }));
+    };
+    expect((await send({ menuItems: JSON.stringify([{ foodCode: "NOPE", label: "謎", grams: 10 }]) })).status).toBe(400);
+    expect((await send({ menuItems: "not json" })).status).toBe(400);
+    expect((await send({ menuItems: "[]" })).status).toBe(400);
+    expect((await send({})).status).toBe(400);
+    await seedFoods();
+    // 写真を付けても付けなくても、メニューからの記録は確定になる
+    const withPhoto = await send({ menuItems: JSON.stringify([{ foodCode: "M-RICE", label: "ご飯", grams: 100 }]) }, (form) => form.append("photo", new File([JPEG.buffer.slice(0) as ArrayBuffer], "m.jpg", { type: "image/jpeg" })));
+    expect(withPhoto.status).toBe(201);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM meal_photos WHERE meal_id = ?").bind(((await withPhoto.json()) as Json).id).first<{ n: number }>())!.n).toBe(1);
+  });
+});
+
 describe("the food composition table", () => {
   test("is imported by a service token (re-sending overwrites) and searched by name", async () => {
     const food = (name: string, kcal: number) => ({ foodCode: "T01088", name, values: { kcal, protein: 2.5 } });
@@ -285,8 +382,9 @@ describe("the food composition table", () => {
     expect((await foodsPost(json("POST", { foods: [food("水稲めし 精白米", 157)] }, SERVICE))).status).toBe(200);
     expect((await foodsPost(json("POST", { foods: [{ foodCode: "x y", name: "bad", values: {} }] }, SERVICE))).status).toBe(400);
     const found = (await (await foodsGet(new Request("http://x/api/meals/foods?q=精白米"))).json()) as Json;
-    expect(found.foods).toHaveLength(1);
-    expect(found.foods[0]).toMatchObject({ foodCode: "T01088", name: "水稲めし 精白米", per100: { kcal: 157, protein: 2.5, fat: 0 } });
+    const mine = found.foods.filter((food: Json) => food.foodCode === "T01088");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ foodCode: "T01088", name: "水稲めし 精白米", per100: { kcal: 157, protein: 2.5, fat: 0 } });
     // LIKE の特殊文字は文字として探す
     expect(((await (await foodsGet(new Request("http://x/api/meals/foods?q=%25"))).json()) as Json).foods).toEqual([]);
   });
