@@ -195,6 +195,22 @@ class TestPrompt:
         assert "custom-foods.tsv" not in prompt        # 置いていない資料は、プロンプトに出さない
         assert "油は「調合油」などの油の食品として、量(g)を明示して入れる" in prompt
 
+    def test_the_prompt_tells_that_thai_portions_are_smaller_than_a_japanese_set_meal(self):
+        prompt = self.build()
+        step4 = prompt.split("4. 量の見積もり")[1].split("5. 調整")[0]
+        assert "日本の定食より少し少ない" in step4 and "約2割少なめ" in step4 and "170〜200g" in step4 and "範囲の少ない側" in step4
+        assert "メモ(大盛り・2人前 など)" in step4          # メモと写真で多いときは、それに従う
+        assert PROMPT_VERSION == "3"
+
+    def test_a_plate_of_rice_is_smaller_than_it_was(self):
+        dishes = analyze.REFERENCE_DIR / "dishes.tsv"
+        text = dishes.read_text(encoding="utf-8")
+        assert "精白米めし:230" not in text and "精白米めし:250" not in text        # 皿ご飯のご飯は 175〜200g
+        guide = (analyze.REFERENCE_DIR / "portion-guide.md").read_text(encoding="utf-8")
+        assert "約2割少なめ" in guide and "170〜200g" in guide
+        by_id = checks.load_dishes(dishes)
+        assert by_id["gapao_gai"]["kcal_max"] < 650
+
     def test_place_time_and_past_records_are_included(self):
         prompt = self.build()
         assert "2026-12-01 12:10" in prompt and "ร้านป้า" in prompt and "ガパオライス 300g" in prompt
