@@ -38,13 +38,16 @@ export function PortalHeader({
   title,
   active,
   children,
+  tabsSticky,
 }: {
   title: ReactNode;
   active?: string;
   children?: ReactNode;
+  /** スマホ幅では見出しとメニューをスクロールで流し、children(タブ)だけを上に固定する */
+  tabsSticky?: boolean;
 }) {
   return (
-    <div className="portal-chrome">
+    <div className={tabsSticky ? "portal-chrome is-tabs-sticky" : "portal-chrome"}>
       <header className="portal-header">
         <h1>{title}</h1>
         <a className="logout-link" href="/cdn-cgi/access/logout">

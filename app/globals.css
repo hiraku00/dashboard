@@ -1580,3 +1580,9 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 @media (prefers-color-scheme:dark) { .mb-segment button.is-current { background:rgba(255,255,255,.16); color:inherit; } .mb-mark { background:rgba(255,255,255,.6); } }
 .ml-field input[type="number"],.ml-field input[type="date"],.mp-picked input[type="number"],.ml-memo-line[type="search"] { min-height:38px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; padding:6px 10px; color:var(--ink); font-size:14px; font-weight:400; }
 @media (max-width:600px) { .ml-field input[type="number"],.ml-field input[type="date"],.ml-memo-line[type="search"] { font-size:16px; } }
+/* 食事: スマホ幅では見出しとポータルメニューを流し、タブだけ上に固定する(固定部分が画面の4分の1を占めないように) */
+@media(max-width:760px){
+  .portal-chrome.is-tabs-sticky { display:contents; }
+  .portal-chrome.is-tabs-sticky > .asset-tabs { position:sticky; top:0; z-index:1000; margin:0 -12px; padding:6px 12px 0; border-bottom:1px solid rgba(60,60,67,.12); background:rgba(238,240,245,.94); backdrop-filter:blur(18px) saturate(150%); }
+  .portal-chrome.is-tabs-sticky > .portal-header { padding-top:14px; }
+}

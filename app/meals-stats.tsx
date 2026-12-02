@@ -20,8 +20,8 @@ type Metric = NutrientKey | "weight";
 type Payload = { days: DayStat[]; body: BodyLog[]; targets: Record<string, unknown>[] };
 
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
-const W = 640;
-const H = 210;
+const W = 420;
+const H = 240;
 const PAD = { left: 40, right: 8, top: 12, bottom: 26 };
 
 /** その日に効いていた目標(期間の中で変わっていれば、その日以前で最新のもの) */
@@ -31,7 +31,7 @@ function targetOn(rows: TargetRow[], day: string): TargetRow | null {
 }
 
 export function StatsTab({ today }: { today: string }) {
-  const [range, setRange] = useState<Range>("month");
+  const [range, setRange] = useState<Range>("week");
   const [end, setEnd] = useState(today);
   const [metric, setMetric] = useState<Metric>("kcal");
   const [data, setData] = useState<{ key: string; payload: Payload } | null>(null);
@@ -200,7 +200,7 @@ function Summary({ days, metric, targets, from, end, unit }: { days: DayStat[]; 
       <div className="dr-panel-body ms-summary">
         {metric === "weight" ? <p className="dr-note">体重の推移は上のグラフです。食事のまとめは、ほかの指標を選ぶと出ます。</p> : (
           <>
-            <div className="ms-stat"><span>平均({info.label}・1日あたり)</span><strong>{recordedDays ? average.toFixed(info.digits) : "—"}<small>{unit}</small></strong>{averageTarget && recordedDays ? <small>目安の {Math.round((average / averageTarget) * 100)}%</small> : null}</div>
+            <div className="ms-stat"><span>平均(1日あたり)</span><strong>{recordedDays ? average.toFixed(info.digits) : "—"}<small>{unit}</small></strong>{averageTarget && recordedDays ? <small>目安の {Math.round((average / averageTarget) * 100)}%</small> : null}</div>
             <div className="ms-stat"><span>目安の範囲に入った日</span><strong>{ok}<small>日</small></strong></div>
             <div className="ms-stat"><span>超えた日</span><strong>{over}<small>日</small></strong></div>
           </>
