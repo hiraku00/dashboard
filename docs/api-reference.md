@@ -30,16 +30,21 @@
 | `POST /api/text-tube/imports/run`         | `{ youtubeVideoId, itemId? }`で1本をTextTubeへ登録（動画情報＋字幕、要約は空）。結果は`reflected`（既にある）/`running`（別で実行中）/`done`/`failed`。自動登録と手動の「TextTubeへ反映」の共通の窓口。 |
 | `GET /api/text-tube/imports/attention`    | 対応が必要な登録（`failed`、または10分以上進んでいない`stuck`）の一覧。Watch List上部の帯が使う。                                                              |
 | `POST /api/text-tube/imports/:id/dismiss` | 上記の帯から1件を閉じる。                                                                                                                                   |
-| `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は19項目（`app/lib/meal-nutrients.ts`）。 |
-| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 |
+| `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は23項目（`app/lib/meal-nutrients.ts`。リン・亜鉛・葉酸・コレステロールは後から足した項目）。`target`（その日に効く目標）と`body`（その日と直近の体重）も返す。 |
+| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`、履歴・検索からは`pickedItems`（`{kind:"food",foodCode,label,grams}`か`{kind:"past",itemId,grams}`。栄養値はサーバーが読み直す）を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 |
 | `PUT /api/meals/:id`                      | 品目をまるごと入れ替え（`confirm: true`で確定）。栄養の値と合計は、サーバーが`per100 × grams`で計算し直す。解析中の食事は409。 |
 | `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |
+| `POST /api/meals/:id`                     | `{ action: "copy", eatenAt, mealType }`で、確定済みの食事を別の時刻・食事の種類に複製する（品目・場所を写す。写真・メモは写さない。確定前は409）。 |
 | `POST /api/meals/:id`                     | `{ action: "keep_photo", photoId }`で写真を1枚だけ残す（ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は409）。 |
 | `DELETE /api/meals/:id`                   | 食事を消す（論理削除。写真は残る）。 |
 | `GET /api/meals/photos/:id`               | 食事の写真（R2は公開せず、この経路でだけ配る）。 |
 | `POST /api/meals/place-link`              | `{ text }`（地図リンクか、リンクを含む共有の文）から `{ url, name, lat, lng, resolved }`。Google マップの短縮リンクは、Google マップのホストの中だけ転送をたどって店名と位置を読む。他のサイトのリンクは取りに行かない。保存はしない。 |
 | `POST /api/meals/menus`・`PUT`/`DELETE /api/meals/menus/:id` | マイメニュー（よく食べる食事の定番セット）の作成・入れ替え・削除。詳しくは [meal-my-menu.md](meal-my-menu.md)。 |
 | `POST /api/meals/custom-foods`・`PUT /api/meals/custom-foods/:code` | 成分表に無い食品（ソース・包装食品）を、栄養表示の値（基準量あたり）から作る・直す。 |
+| `GET /api/meals/targets?date=`・`PUT /api/meals/targets` | 1日の目安（目標）。PUTは`{ effectiveFrom, mode: calc/manual, profile, kcal?, pfc, overrides? }`。calcのkcalはサーバーが計算し直す。その日に効く行を読む（無ければ最も早い設定）。[meal-next-design.md](meal-next-design.md) §3。 |
+| `GET /api/meals/history?mealType=&q=`     | 履歴から記録するための候補。過去60日に確定した品目を名前でまとめて最大30件（回数の多い順）。 |
+| `GET /api/meals/stats?from=&to=`          | 推移タブ用。期間（最大92日）の日ごとの合計（食事のある日だけ）・体重・期間に効く目標。`meals.totals`だけを読む。 |
+| `PUT /api/meals/body`・`DELETE /api/meals/body?day=` | その日の体重（と体脂肪率）を記録・削除（1日1件）。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
 | `GET /api/meals/pending`                  | **Service Tokenのみ**。Macの解析が、解析待ちの食事を取る（取った食事は解析中になり、30分戻らなければ解析待ちに戻る）。 |
 | `POST /api/meals/:id/analysis`            | **Service Tokenのみ**。Macの解析結果（`status: "ready"`と品目、または`"failed"`と理由）。画面で直した・確定した食事は409で上書きしない。 |

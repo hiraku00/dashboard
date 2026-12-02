@@ -23,6 +23,8 @@
 | よく食べる食事 | `my_foods`（マイ食品） | **マイメニュー**として実装（[meal-my-menu.md](meal-my-menu.md)）。写真なしで、選んでグラムだけ直して記録。成分表に無い食品は「自分の食品」として足せる |
 | 評価セット・誤差の計測 | 段階2 | 未実装。`meal_analyses` に生の出力・モデル・所要秒数を残してある |
 
+次の段階（目標・残り表示・履歴から記録・推移・体重）は [meal-next-design.md](meal-next-design.md)。
+
 Mac の解析の動かし方は [collector/README.md](../collector/README.md#食事記録meals)。API は [api-reference.md](api-reference.md)。
 
 ## 0. 前提

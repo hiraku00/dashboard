@@ -1,13 +1,19 @@
 /** 栄養の五角形グラフ(レーダーチャート)の計算。I/O の無い純関数だけ。
  *  軸は、たんぱく質・脂質・炭水化物・食物繊維・塩分の5つ。各軸は「1日の目安に対する割合」。
- *  目安は、日本人の食事摂取基準を参考にした仮置き(成人男性・身体活動レベル「ふつう」)。本人の目標に合わせて直す(DAILY_TARGETS)。 */
+ *  目安は、設定した目標から作る(radarTargetsFrom)。 */
 
 import type { Nutrients } from "./meal-nutrients.ts";
+import type { DailyTargets } from "./meal-targets.ts";
 
 export type RadarKey = "protein" | "fat" | "carbs" | "fiber" | "salt";
 
-/** 1日の目安。kcal は中央の表示用、他の5つは各軸の100%の位置 */
-export const DAILY_TARGETS: Record<"kcal" | RadarKey, number> = { kcal: 2200, protein: 65, fat: 61, carbs: 300, fiber: 21, salt: 7.5 };
+/** 目安(1日分か1食分)。kcal は中央の表示用、他の5つは各軸の100%の位置。値は設定の目標(meal-targets.ts)から作る */
+export type RadarTargets = Record<"kcal" | RadarKey, number>;
+
+export function radarTargetsFrom(targets: DailyTargets): RadarTargets {
+  const value = (key: "kcal" | RadarKey) => targets[key]?.value ?? 0;
+  return { kcal: value("kcal"), protein: value("protein"), fat: value("fat"), carbs: value("carbs"), fiber: value("fiber"), salt: value("salt") };
+}
 
 export const RADAR_AXES: { key: RadarKey; label: string; unit: string; digits: number }[] = [
   { key: "protein", label: "たんぱく質", unit: "g", digits: 1 },
@@ -23,7 +29,7 @@ export const RADAR_MAX_RATIO = 1.5;
 export type RadarAxis = { key: RadarKey; label: string; value: number; target: number; ratio: number; percent: number };
 
 /** 合計と目安から、軸ごとの割合を出す(割合は 0〜RADAR_MAX_RATIO。percent は上限なしの実際の%) */
-export function radarAxes(totals: Nutrients, targets: Record<RadarKey, number> = DAILY_TARGETS): RadarAxis[] {
+export function radarAxes(totals: Nutrients, targets: Record<RadarKey, number>): RadarAxis[] {
   return RADAR_AXES.map(({ key, label }) => {
     const value = Number(totals[key]) || 0;
     const target = targets[key];
@@ -46,6 +52,6 @@ export function radarPolygon(ratios: number[], radius: number, cx: number, cy: n
 }
 
 /** 目安に対する割合の見出し(中央の下に出す、1行) */
-export function energyPercent(kcal: number, target: number = DAILY_TARGETS.kcal): number {
+export function energyPercent(kcal: number, target: number): number {
   return target > 0 ? Math.round((kcal / target) * 100) : 0;
 }

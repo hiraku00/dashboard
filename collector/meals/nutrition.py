@@ -10,6 +10,7 @@ NUTRIENT_KEYS = [
     "kcal", "protein", "fat", "carbs", "sugar", "fiber", "salt",
     "vit_a", "vit_b1", "vit_b2", "vit_b6", "vit_b12", "vit_c", "vit_d", "vit_e",
     "potassium", "calcium", "magnesium", "iron",
+    "phosphorus", "zinc", "folate", "cholesterol",
 ]
 
 # 食塩相当量(g) = ナトリウム(mg) × 2.54 ÷ 1000

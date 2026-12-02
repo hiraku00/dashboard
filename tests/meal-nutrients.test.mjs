@@ -5,9 +5,9 @@ import { countsInTotals, dayTotals, itemTotals, mealFromRows, shiftDay } from ".
 const RICE = { ...emptyNutrients(), kcal: 156, carbs: 35.6, fiber: 0.3, sugar: 35.3, protein: 2.5 };
 
 describe("nutrients", () => {
-  test("has the 19 items, each key once", () => {
-    expect(NUTRIENTS).toHaveLength(19);
-    expect(new Set(NUTRIENT_KEYS).size).toBe(19);
+  test("has the 23 items, each key once", () => {
+    expect(NUTRIENTS).toHaveLength(23);
+    expect(new Set(NUTRIENT_KEYS).size).toBe(23);
     expect(NUTRIENTS.filter((n) => n.group === "main")).toHaveLength(7);
   });
 

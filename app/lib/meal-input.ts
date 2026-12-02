@@ -197,6 +197,8 @@ export type MealItemInput = {
   confidence: number | null;
   portionNote: string;
   per100: Nutrients;
+  /** true なら、後から足した栄養素(リン・亜鉛・葉酸・コレステロール)は「不明」のまま保存する(古い記録を直したとき、0 と記録しない) */
+  extraUnknown?: boolean;
   ingredients: Ingredient[];
   detail: ItemDetail;
 };
@@ -246,6 +248,7 @@ export function normalizeItems(raw: unknown): { ok: true; items: MealItemInput[]
       confidence: typeof confidence === "number" && Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : null,
       portionNote: text(record.portionNote, 200),
       per100,
+      ...(record.extraUnknown === true ? { extraUnknown: true } : {}),
       ingredients,
       detail,
     });
@@ -328,6 +331,28 @@ export function normalizeMenuItems(raw: unknown): { ok: true; items: MenuItemInp
     const item = normalizeMenuItem(entry, `items[${index}]`);
     if (!item.ok) return item;
     items.push(item.item);
+  }
+  return { ok: true, items };
+}
+
+/** 履歴・検索から選んだ品目。成分表の食品(foodCode・label)か、過去の品目(itemId)と、量(g)だけを受け取る(栄養値はサーバーが読み直す) */
+export type PickedInput = { kind: "food"; foodCode: string; label: string; grams: number } | { kind: "past"; itemId: string; grams: number };
+
+export function normalizePickedItems(raw: unknown): { ok: true; items: PickedInput[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "pickedItemsは配列で指定してください。" };
+  if (!raw.length) return { ok: false, error: "品目を1つ以上選んでください。" };
+  if (raw.length > MAX_ITEMS) return { ok: false, error: `品目は${MAX_ITEMS}個までです。` };
+  const items: PickedInput[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+    const grams = Number(record?.grams);
+    if (!record || !(grams > 0 && grams <= MAX_GRAMS)) return { ok: false, error: `pickedItems[${index}]のgramsは0より大きく${MAX_GRAMS}以下にしてください。` };
+    if (record.kind === "past" && typeof record.itemId === "string" && /^[0-9a-f-]{36}$/.test(record.itemId)) items.push({ kind: "past", itemId: record.itemId, grams });
+    else if (record.kind === "food" && typeof record.foodCode === "string" && /^[0-9A-Za-z_-]{1,20}$/.test(record.foodCode)) {
+      const label = text(record.label, 200);
+      if (!label) return { ok: false, error: `pickedItems[${index}]のlabelがありません。` };
+      items.push({ kind: "food", foodCode: record.foodCode, label, grams });
+    } else return { ok: false, error: `pickedItems[${index}]が正しくありません(kind・foodCode/itemId)。` };
   }
   return { ok: true, items };
 }

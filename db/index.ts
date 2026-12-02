@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -464,6 +464,7 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       vit_a REAL NOT NULL DEFAULT 0, vit_b1 REAL NOT NULL DEFAULT 0, vit_b2 REAL NOT NULL DEFAULT 0, vit_b6 REAL NOT NULL DEFAULT 0,
       vit_b12 REAL NOT NULL DEFAULT 0, vit_c REAL NOT NULL DEFAULT 0, vit_d REAL NOT NULL DEFAULT 0, vit_e REAL NOT NULL DEFAULT 0,
       potassium REAL NOT NULL DEFAULT 0, calcium REAL NOT NULL DEFAULT 0, magnesium REAL NOT NULL DEFAULT 0, iron REAL NOT NULL DEFAULT 0,
+      phosphorus REAL NOT NULL DEFAULT 0, zinc REAL NOT NULL DEFAULT 0, folate REAL NOT NULL DEFAULT 0, cholesterol REAL NOT NULL DEFAULT 0,
       source TEXT NOT NULL DEFAULT 'mext', note TEXT NOT NULL DEFAULT ''
     )`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS my_menus (
@@ -474,6 +475,20 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
     )`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS my_menus_order_idx ON my_menus(deleted_at, meal_type, use_count)"),
   ]);
+  // Schema version 34: 食事の目標・体重の記録・栄養素4つ(migrations/0035〜0037、docs/meal-next-design.md)。
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS meal_targets (
+      id TEXT PRIMARY KEY, effective_from TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('calc','manual')),
+      profile TEXT NOT NULL DEFAULT '{}', kcal REAL NOT NULL, pfc TEXT NOT NULL, overrides TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+    )`),
+    env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS meal_targets_from_idx ON meal_targets(effective_from)"),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS body_logs (
+      day TEXT PRIMARY KEY, weight_kg REAL NOT NULL, body_fat_pct REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )`),
+  ]);
+  for (const column of ["phosphorus", "zinc", "folate", "cholesterol"]) {
+    await env.DB.prepare(`ALTER TABLE food_composition ADD COLUMN ${column} REAL NOT NULL DEFAULT 0`).run().catch(() => {});
+  }
   // Schema version 33: 料理(my_dishes)は使わないことにした(migrations/0034_drop_meal_dishes.sql)。
   if (needs(33)) await env.DB.prepare("DROP TABLE IF EXISTS my_dishes").run();
   // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。

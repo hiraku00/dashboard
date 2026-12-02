@@ -1,12 +1,13 @@
 import { ensureSchema } from "@/db";
 import { normalizeItems, normalizeMealFields } from "@/app/lib/meal-input";
-import { currentMealFields, deleteMeal, keepOnlyPhoto, requeueMeal, saveEdits } from "@/app/lib/meal-store";
+import { copyMeal, currentMealFields, deleteMeal, keepOnlyPhoto, requeueMeal, saveEdits } from "@/app/lib/meal-store";
 import { route } from "@/app/lib/route";
 
 /** 画面で食事を直す。
  *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, eatenAt?, mealType?, placeKind?, placeName?, placeUrl?, note? }:
  *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
  *  POST { action: "keep_photo", photoId }: 写真を1枚だけ残す(ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は不可)。
+ *  POST { action: "copy", eatenAt, mealType }: 確定済みの食事を、別の時刻・食事の種類で複製する(品目・場所を写す。写真・メモは写さない)。確定前は409。
  *  POST { action: "reanalyze", note?: string }: もう一度解析する(解析待ちに戻す)。note があれば、メモを書き換えてから(メモを反映して)解析し直す。
  *  DELETE: 食事を消す(写真は残る)。 */
 type Context = { params: Promise<{ id: string }> };
@@ -54,7 +55,18 @@ export const POST = route(async (request: Request, { params }: Context) => {
     if (result === "busy") return Response.json({ error: "解析待ち・解析中の食事は、写真を整理できません。解析が終わってからにしてください。" }, { status: 409 });
     return Response.json({ ok: true, id, photoId: body.photoId });
   }
-  if (body?.action !== "reanalyze") return Response.json({ error: "actionは reanalyze か keep_photo です。" }, { status: 400 });
+  if (body?.action === "copy") {
+    const raw = body as { eatenAt?: unknown; mealType?: unknown };
+    await ensureSchema({ seed: false });
+    const current = await currentMealFields(id);
+    if (!current) return notFound();
+    const fields = normalizeMealFields({ eatenAt: raw.eatenAt, mealType: raw.mealType, placeKind: current.placeKind, placeName: current.placeName, placeUrl: current.placeUrl, note: "" });
+    if (!fields.ok) return Response.json({ error: fields.error }, { status: 400 });
+    const copied = await copyMeal(id, fields.fields);
+    if (!copied.ok) return copied.reason === "notfound" ? notFound() : Response.json({ error: "確定していない食事は複製できません。先に確定してください。" }, { status: 409 });
+    return Response.json({ ok: true, id: copied.id, day: fields.fields.day, status: "confirmed" }, { status: 201 });
+  }
+  if (body?.action !== "reanalyze") return Response.json({ error: "actionは reanalyze・keep_photo・copy のどれかです。" }, { status: 400 });
   if (body.note !== undefined && typeof body.note !== "string") return Response.json({ error: "noteは文字列にしてください。" }, { status: 400 });
   await ensureSchema({ seed: false });
   // メモを渡されたら、空白をまとめて300字までにして、書き換えてから解析し直す(メモを反映させたいとき)

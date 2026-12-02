@@ -20,6 +20,7 @@ TAGNAMES = {
     "kcal": "ENERC_KCAL", "protein": "PROT-", "fat": "FAT-", "carbs": "CHOCDF-", "fiber": "FIB-", "salt": "NACL_EQ",
     "vit_a": "VITA_RAE", "vit_b1": "THIA", "vit_b2": "RIBF", "vit_b6": "VITB6A", "vit_b12": "VITB12", "vit_c": "VITC",
     "vit_d": "VITD", "vit_e": "TOCPHA", "potassium": "K", "calcium": "CA", "magnesium": "MG", "iron": "FE",
+    "phosphorus": "P", "zinc": "ZN", "folate": "FOL", "cholesterol": "CHOLE",
 }
 
 CSV_COLUMNS = ["food_code", "name", *NUTRIENT_KEYS]
@@ -126,7 +127,7 @@ def load_csv(path: str | Path) -> dict[str, dict]:
     foods: dict[str, dict] = {}
     with open(path, encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
-            foods[row["food_code"]] = {"name": row["name"], "values": {key: float(row[key]) for key in NUTRIENT_KEYS}}
+            foods[row["food_code"]] = {"name": row["name"], "values": {key: float(row.get(key) or 0) for key in NUTRIENT_KEYS}}
     return foods
 
 

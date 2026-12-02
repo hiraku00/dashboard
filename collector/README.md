@@ -42,6 +42,7 @@ python3 -m pytest tests                            # collectorのテスト
 cd collector
 # 初回: 日本食品標準成分表(八訂)増補2023 の Excel(「表全体」のシート)から、解析用のCSV(data/meals/foods.csv)を作り、画面の食品検索用にPortalへ送る
 python3 -m meals.import_foods 成分表.xlsx --dry-run      # CSVだけ作って、件数と数件を表示
+# (リン・亜鉛・葉酸・コレステロールの列を足したので、既存の foods.csv は作り直して、もう一度 Portal へ送る)
 PORTAL_URL=https://dashboard.hiraku00.workers.dev PORTAL_SYNC_CLIENT_ID='…' python3 -m meals.import_foods 成分表.xlsx
 
 # Portalを使わず、手元の写真を試す(結果を表示するだけ)
