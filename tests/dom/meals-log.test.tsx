@@ -164,3 +164,14 @@ test("copying a confirmed meal posts the copy action with the chosen time and ty
   expect(path).toBe("/api/meals/00000000-0000-4000-8000-0000000000a1");
   expect(JSON.parse(String(init.body))).toMatchObject({ action: "copy" });
 });
+
+test("searching a my-menu's name in the history tab offers the menu, and tapping it adds all its foods once", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })));
+  render(<LogTab model={{ ...MODEL, menus: [{ ...MODEL.menus[0], items: [...MODEL.menus[0].items, { foodCode: "01088", label: "ご飯", grams: 200, per100: per100(156) }] }] }} onChanged={vi.fn()} onOpenManager={vi.fn()} />);
+  fireEvent.click(mode("履歴・検索"));
+  fireEvent.change(screen.getByLabelText("履歴を探す"), { target: { value: "夜の定番" } });
+  const add = await screen.findByRole("button", { name: "夜の定番の2品をまとめて足す" });
+  fireEvent.click(add);
+  fireEvent.click(add);                                                              // 二度押しても、同じ食材は重ねない
+  expect(screen.getByLabelText("選んだ物").querySelectorAll("li")).toHaveLength(2);
+});
