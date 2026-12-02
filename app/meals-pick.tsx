@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
-import { bangkokLocal, bangkokLocalToIso, type MealsModel, type MenuItemView } from "./lib/meal-model";
+import { bangkokLocal, bangkokLocalToIso, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
 import type { HistoryItem } from "./lib/meal-stats";
 import { scaleNutrients, sumNutrients } from "./lib/meal-nutrients";
 import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
@@ -62,6 +62,16 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
     if (has(pick)) return;
     setRows((current) => [...current, { foodCode: "", label: item.name, grams: item.grams, per100: item.per100, key: crypto.randomUUID(), pick }]);
   };
+  // 検索語がマイメニューの名前に当たったら、そのメニューを先頭に出す(押すと、全食材をまとめて足す)
+  const matchedMenus = term.trim() ? model.menus.filter((menu) => menu.name.toLowerCase().includes(term.trim().toLowerCase())) : [];
+  const addMenu = (menu: MenuView) => {
+    setRows((current) => [
+      ...current,
+      ...menu.items
+        .filter((item) => !current.some((row) => row.pick.kind === "food" && row.pick.foodCode === item.foodCode))
+        .map((item): Row => ({ ...item, key: crypto.randomUUID(), pick: { kind: "food", foodCode: item.foodCode } })),
+    ]);
+  };
   const addFood = (hit: FoodHit) => {
     if (!hit.per100) return;
     setRows((current) => [...current, { foodCode: hit.foodCode, label: hit.name, grams: 100, per100: hit.per100!, key: crypto.randomUUID(), pick: { kind: "food", foodCode: hit.foodCode } }]);
@@ -106,6 +116,22 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
       <div className="ml-form">
         <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={changeType} />
         <input type="search" className="ml-memo-line" aria-label="履歴を探す" placeholder="履歴を探す(例: ガパオ)。空なら、この食事によく食べる物" value={term} disabled={busy} onChange={(event) => setTerm(event.target.value)} />
+        {matchedMenus.length ? (
+          <>
+            <h3 className="mp-subhead">マイメニュー</h3>
+            <ul className="mp-history" aria-label="マイメニュー">
+              {matchedMenus.map((menu) => (
+                <li key={menu.id}>
+                  <button type="button" disabled={busy} aria-label={`${menu.name}の${menu.items.length}品をまとめて足す`} onClick={() => addMenu(menu)}>
+                    <span className="mp-name">{menu.name}<small>{menu.items.length}品をまとめて足す</small></span>
+                    <span className="mp-kcal">{Math.round(menu.items.reduce((sum, item) => sum + (item.per100.kcal * item.grams) / 100, 0))}<small>kcal</small></span>
+                    <span className="mp-add" aria-hidden="true">＋</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         <h3 className="mp-subhead">{term.trim() ? "履歴(過去60日)" : `よく食べる物(${MEAL_TYPE_LABEL[mealType]}・過去60日)`}</h3>
         {history === null ? <p className="dr-note">読み込み中…</p> : history.length ? (
           <ul className="mp-history" aria-label="履歴">
