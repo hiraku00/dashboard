@@ -17,7 +17,7 @@ def build_xlsx(path, rows):
 
 
 def food_rows(drop_tag=None):
-    tags = dict(zip("EFGHIJKLMNOPQRSTUVW", foods.TAGNAMES.values()))
+    tags = dict(zip([*"EFGHIJKLMNOPQRSTUVWXYZ", "AA"], foods.TAGNAMES.values()))
     if drop_tag:
         tags = {col: tag for col, tag in tags.items() if tag != drop_tag}
     cols = {tag: col for col, tag in tags.items()}

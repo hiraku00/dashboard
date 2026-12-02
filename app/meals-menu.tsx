@@ -23,7 +23,7 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
 
 /** 食材の1行: 名前・量・kcal・外す。量は、単位(例: 1房 = 20g)があれば個数(−1/＋1、直接入力)で、無ければ g(−10/＋10、直接入力)で直す。
  *  onUnit があれば(メニュー・料理の編集)、単位を設定する欄も出す */
-function IngredientRow({ item, disabled, onGrams, onRemove, onUnit }: { item: MenuItemView; disabled?: boolean; onGrams: (grams: number) => void; onRemove: () => void; onUnit?: (unit: MenuItemView["unit"]) => void }) {
+export function IngredientRow({ item, disabled, onGrams, onRemove, onUnit }: { item: MenuItemView; disabled?: boolean; onGrams: (grams: number) => void; onRemove: () => void; onUnit?: (unit: MenuItemView["unit"]) => void }) {
   const unit = item.unit;
   const step = (delta: number) => onGrams(Math.max(unit ? unit.grams / 2 : 1, round1(item.grams + delta)));
   const count = unit ? round1(item.grams / unit.grams) : 0;
@@ -73,7 +73,7 @@ function UnitEditor({ item, disabled, onUnit }: { item: MenuItemView; disabled?:
   );
 }
 
-function MacroLine({ totals }: { totals: Nutrients }) {
+export function MacroLine({ totals }: { totals: Nutrients }) {
   const main = NUTRIENTS.filter((nutrient) => ["protein", "fat", "carbs", "salt"].includes(nutrient.key));
   return (
     <div className="ml-macro">

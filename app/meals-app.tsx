@@ -7,29 +7,36 @@ import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
 import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind } from "./lib/meal-input";
-import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, dayTotals, itemNutrients, itemTotals, shiftDay, timeLabel, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
+import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, extraCoverage, itemNutrients, itemTotals, shiftDay, timeLabel, totalsByType, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
+import { MEAL_SHARE, dailyTargets, mealShareTargets } from "./lib/meal-targets";
 import { weekdayLabel } from "./lib/daily-report-summary";
 import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
 import { NutrientRadar } from "./meals-radar";
 import { MenuManager, MenuRecorder } from "./meals-menu";
+import { NutrientBars, ScopeSegment, type Scope } from "./meals-bars";
+import { PickRecorder } from "./meals-pick";
+import { StatsTab } from "./meals-stats";
+import { TargetSheet } from "./meals-targets";
 
 /** /meals のワークスペース(docs/meal-log-design.md)。タブは「記録」(写真を足す・確認が要る食事)と「日別」(その日の食事と合計)。
  *  写真はここで縮小して JPEG にして送り(Worker は画像を扱わない)、解析は Mac が後から進める。解析待ち・解析中がある間は、画面を読み直し続ける。
  *  食べた時刻は、写真の撮影時刻(EXIF)→ファイルの日時→いま、の順に入れる。外食はお店の名前と地図リンク(Google マップの共有リンクを貼る)を残せる。 */
 
-type Tab = "log" | "day" | "menu";
-const TABS: [Tab, string][] = [["log", "記録"], ["day", "日別"], ["menu", "メニュー"]];
+type Tab = "log" | "day" | "stats" | "menu";
+const TABS: [Tab, string][] = [["log", "記録"], ["day", "日別"], ["stats", "推移"], ["menu", "メニュー"]];
 const POLL_MS = 20_000;
-const GROUPS: NutrientGroup[] = ["main", "vitamin", "mineral"];
+const GROUPS: NutrientGroup[] = ["main", "vitamin", "mineral", "other"];
 
-const mealsHref = (day: string, tab: Tab) => `/meals?date=${day}${tab === "day" ? "&tab=day" : ""}`;
+const mealsHref = (day: string, tab: Tab) => `/meals?date=${day}${tab === "day" || tab === "stats" ? `&tab=${tab}` : ""}`;
 const dayLabel = (day: string) => `${day.slice(0, 4)}/${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}(${weekdayLabel(day)})`;
 const hourOf = (local: string) => Number(local.slice(11, 13));
 
 export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab: Tab }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>(initialTab);
+  // 日別の「＋ 夕食を記録」から記録タブを開くとき、食事の種類と日付を引き継ぐ(押すたびに作り直すため key を足す)
+  const [preset, setPreset] = useState<{ type: MealType; day: string; key: number } | null>(null);
 
   // 解析待ち・解析中の食事がある間は、Mac の解析が終わるのを待って読み直す
   const waiting = [...model.meals, ...model.inbox].some((meal) => meal.status === "pending" || meal.status === "analyzing");
@@ -56,10 +63,13 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
         </nav>
       </PortalHeader>
       <div hidden={tab !== "log"}>
-        <LogTab model={model} onChanged={() => router.refresh()} onOpenManager={() => selectTab("menu")} />
+        <LogTab key={preset?.key ?? 0} model={model} preset={preset} onChanged={() => router.refresh()} onOpenManager={() => selectTab("menu")} />
       </div>
       <div hidden={tab !== "day"}>
-        <DayTab model={model} onChanged={() => router.refresh()} />
+        <DayTab model={model} onChanged={() => router.refresh()} onRecord={(type) => { setPreset({ type, day: model.day, key: Date.now() }); selectTab("log"); }} />
+      </div>
+      <div hidden={tab !== "stats"}>
+        {tab === "stats" ? <StatsTab today={model.today} /> : null}
       </div>
       <div hidden={tab !== "menu"}>
         <MenuManager model={model} onChanged={() => router.refresh()} />
@@ -70,9 +80,10 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
 
 /* ───────── 記録タブ ───────── */
 
-type LogMode = "menu" | "photo";
+type LogMode = "menu" | "pick" | "photo";
 const LOG_MODES: { id: LogMode; label: string; hint: string }[] = [
   { id: "menu", label: "マイメニュー", hint: "いつもの食事を選ぶ" },
+  { id: "pick", label: "履歴・検索", hint: "前に食べた物から選ぶ" },
   { id: "photo", label: "写真", hint: "撮って、AIが読み取る" },
 ];
 const LOG_MODE_KEY = "meals-log-mode";
@@ -80,7 +91,7 @@ const LOG_MODE_KEY = "meals-log-mode";
 const readLogMode = (): LogMode | null => {
   try {
     const saved = window.localStorage.getItem(LOG_MODE_KEY);
-    return saved === "menu" || saved === "photo" ? saved : null;
+    return saved === "menu" || saved === "pick" || saved === "photo" ? saved : null;
   } catch {
     return null;
   }
@@ -91,17 +102,17 @@ const subscribeLogMode = (notify: () => void) => {
 };
 
 /** 記録のしかたを、まず2択から選ぶ(マイメニュー か 写真)。選んだ方の入力だけを出す。前回選んだ方を覚える */
-export function LogTab({ model, onChanged, onOpenManager }: { model: MealsModel; onChanged: () => void; onOpenManager: () => void }) {
+export function LogTab({ model, preset, onChanged, onOpenManager }: { model: MealsModel; preset?: { type: MealType; day: string; key: number } | null; onChanged: () => void; onOpenManager: () => void }) {
   const remembered = useSyncExternalStore(subscribeLogMode, readLogMode, () => null);
   const [chosen, setChosen] = useState<LogMode | null>(null);
-  const mode = chosen ?? remembered ?? (model.menus.length ? "menu" : "photo");
+  const mode: LogMode = preset && chosen === null ? "pick" : chosen ?? remembered ?? (model.menus.length ? "menu" : "photo");
   function choose(next: LogMode) {
     setChosen(next);
     try { window.localStorage.setItem(LOG_MODE_KEY, next); } catch { /* 覚えられなくても、そのまま使える */ }
   }
   return (
     <div className="dr-stack">
-      <div className="ml-mode" role="group" aria-label="記録のしかた">
+      <div className="ml-mode is-three" role="group" aria-label="記録のしかた">
         {LOG_MODES.map((entry) => (
           <button key={entry.id} type="button" className={mode === entry.id ? "is-current" : undefined} aria-pressed={mode === entry.id} onClick={() => choose(entry.id)}>
             <strong>{entry.label}</strong><small>{entry.hint}</small>
@@ -109,6 +120,7 @@ export function LogTab({ model, onChanged, onOpenManager }: { model: MealsModel;
         ))}
       </div>
       <div hidden={mode !== "menu"}><MenuRecorder model={model} onSaved={onChanged} onOpenManager={onOpenManager} /></div>
+      <div hidden={mode !== "pick"}><PickRecorder key={preset?.key ?? 0} model={model} onSaved={onChanged} presetType={preset?.type} presetDay={preset?.day} /></div>
       <div hidden={mode !== "photo"}><AddMealForm model={model} onSaved={onChanged} /></div>
       <Panel title="確認が要る食事" sub={model.inbox.length ? `${model.inbox.length}件` : undefined}>
         {model.inbox.length ? (
@@ -298,11 +310,20 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
 
 /* ───────── 日別タブ ───────── */
 
-export function DayTab({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
+const SCOPE_LABEL: Record<Scope, string> = { all: "1日", breakfast: "朝食", lunch: "昼食", dinner: "夕食", snack: "間食" };
+
+export function DayTab({ model, onChanged, onRecord }: { model: MealsModel; onChanged: () => void; onRecord: (type: MealType) => void }) {
   const router = useRouter();
-  const totals = dayTotals(model.meals);
+  const [scope, setScope] = useState<Scope>("all");
+  const [radarOpen, setRadarOpen] = useState(() => readFlag(RADAR_KEY));
+  const [editingTarget, setEditingTarget] = useState(false);
+  const daily = dailyTargets(model.target, model.day);
+  const targets = scope === "all" ? daily : mealShareTargets(daily, scope);
+  const totals = totalsByType(model.meals, scope);
+  const coverage = extraCoverage(model.meals, scope);
   const counted = model.meals.filter(countsInTotals).length;
   const pending = model.meals.length - counted;
+  const toggleRadar = (open: boolean) => { setRadarOpen(open); writeFlag(RADAR_KEY, open); };
   return (
     <div className="dr-stack">
       <div className="page-toolbar dr-toolbar">
@@ -319,15 +340,98 @@ export function DayTab({ model, onChanged }: { model: MealsModel; onChanged: () 
         <span className="mp-period-label">{dayLabel(model.day)}</span>
         {model.day !== model.today ? <Link className="dr-current" href={mealsHref(model.today, "day")} prefetch={false}>今日へ</Link> : null}
       </div>
-      <Panel title="この日の合計" sub={model.meals.length ? `${counted}食${pending ? `(解析前 ${pending}食は含まない)` : ""}` : undefined}>
-        {model.meals.length ? <><NutrientRadar totals={totals} /><TotalsTable totals={totals} /></> : <p className="dr-note">この日の食事はまだありません。</p>}
+      {editingTarget ? <TargetSheet row={model.target} day={model.day} today={model.today} onSaved={onChanged} onClose={() => setEditingTarget(false)} /> : null}
+      <Panel title="栄養サマリー" sub={model.meals.length ? `${counted}食${pending ? `(解析前 ${pending}食は含まない)` : ""}` : undefined}>
+        <div className="md-summary-bar">
+          <ScopeSegment value={scope} onChange={setScope} />
+          <button type="button" className="ml-toggle" onClick={() => setEditingTarget((value) => !value)}>{model.target ? "目標を変える" : "目標を設定する"}</button>
+        </div>
+        {!model.target ? <p className="ml-hint">目標をまだ設定していないので、仮の目安(2,200kcal など)を使っています。</p> : null}
+        {scope !== "all" ? <p className="ml-hint">{SCOPE_LABEL[scope]}の目安は、1日の目安の{Math.round(MEAL_SHARE[scope] * 100)}%です。</p> : null}
+        {model.meals.length ? (
+          <>
+            <NutrientBars totals={totals} targets={targets} coverage={coverage} />
+            <details className="ml-details md-radar" open={radarOpen} onToggle={(event) => toggleRadar(event.currentTarget.open)}>
+              <summary>グラフで見る(五角形)</summary>
+              <NutrientRadar totals={totals} targets={targets} scopeLabel={scope === "all" ? "1日" : SCOPE_LABEL[scope]} />
+            </details>
+          </>
+        ) : <p className="dr-note">この日の食事はまだありません。</p>}
       </Panel>
-      {model.meals.length ? (
-        <Panel title="食事">
-          <div className="ml-cards">{model.meals.map((meal) => <MealCard key={cardKey(meal)} meal={meal} recent={model.recentPlaces} onChanged={onChanged} />)}</div>
-        </Panel>
-      ) : null}
+      <BodyLine model={model} onChanged={onChanged} />
+      <Panel title="食事">
+        <div className="md-groups">
+          {MEAL_TYPES.map((type) => {
+            const meals = model.meals.filter((meal) => meal.mealType === type);
+            const kcal = Math.round(totalsByType(meals, "all").kcal);
+            const itemCount = meals.reduce((sum, meal) => sum + meal.items.length, 0);
+            return (
+              <section key={type} className={`md-group is-${type}`} aria-label={`${MEAL_TYPE_LABEL[type]}の食事`}>
+                <header>
+                  <h3>{MEAL_TYPE_LABEL[type]}</h3>
+                  <span>{itemCount ? `${itemCount}品` : ""}</span>
+                  <strong>{meals.length ? <>{kcal}<small> kcal</small></> : null}</strong>
+                </header>
+                {meals.length ? <div className="ml-cards">{meals.map((meal) => <MealCard key={cardKey(meal)} meal={meal} recent={model.recentPlaces} onChanged={onChanged} />)}</div> : null}
+                <button type="button" className="md-record" onClick={() => onRecord(type)}>＋ {MEAL_TYPE_LABEL[type]}を記録</button>
+              </section>
+            );
+          })}
+        </div>
+      </Panel>
     </div>
+  );
+}
+
+const RADAR_KEY = "meals-radar-open";
+const readFlag = (key: string): boolean => {
+  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
+};
+const writeFlag = (key: string, value: boolean) => {
+  try { window.localStorage.setItem(key, value ? "1" : "0"); } catch { /* 覚えられなくても、そのまま使える */ }
+};
+
+/** 体重(と体脂肪率)の記録。1日1件で、朝に測る前提(その日の行を置き換える) */
+function BodyLine({ model, onChanged }: { model: MealsModel; onChanged: () => void }) {
+  const log = model.body.today;
+  const [weight, setWeight] = useState(log ? String(log.weightKg) : "");
+  const [fat, setFat] = useState(log?.bodyFatPct != null ? String(log.bodyFatPct) : "");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const latest = model.body.latest;
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/meals/body", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ day: model.day, weightKg: Number(weight), bodyFatPct: fat === "" ? null : Number(fat) }) });
+      if (!response.ok) { setMessage({ kind: "error", text: await errorOf(response, "保存できませんでした。") }); return; }
+      setMessage({ kind: "ok", text: "記録しました。" });
+      onChanged();
+    } catch {
+      setMessage({ kind: "error", text: "保存できませんでした。通信を確かめてください。" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/meals/body?day=${model.day}`, { method: "DELETE" });
+      if (response.ok) { setWeight(""); setFat(""); onChanged(); }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Panel title="体重" sub={latest && !log ? `直近 ${latest.weightKg}kg(${latest.day.slice(5).replace("-", "/")})` : undefined}>
+      <form className="md-body" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <label className="ml-field">体重(kg)<input type="number" inputMode="decimal" step="0.1" min={20} max={300} value={weight} disabled={busy} onChange={(event) => setWeight(event.target.value)} placeholder={latest ? String(latest.weightKg) : "例: 68.0"} /></label>
+        <label className="ml-field">体脂肪率(%・任意)<input type="number" inputMode="decimal" step="0.1" min={2} max={70} value={fat} disabled={busy} onChange={(event) => setFat(event.target.value)} /></label>
+        <button type="submit" className="add-button" disabled={busy || !(Number(weight) > 0)}>{log ? "直す" : "記録する"}</button>
+        {log ? <button type="button" className="cancel-button" disabled={busy} onClick={() => void remove()}>消す</button> : null}
+      </form>
+      {message ? <p className={`notice ml-notice is-${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}
+    </Panel>
   );
 }
 
@@ -377,6 +481,9 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
   const [memo, setMemo] = useState(meal.note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [copying, setCopying] = useState(false);
+  const [copyAt, setCopyAt] = useState(() => bangkokLocal(new Date()));
+  const [copyType, setCopyType] = useState<MealType>(() => defaultMealType(hourOf(bangkokLocal(new Date()))));
   const editable = meal.status === "ready" || meal.status === "failed" || meal.status === "confirmed";
   const totals = itemTotals(items);
 
@@ -421,7 +528,7 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
       placeKind: place.kind,
       placeName: place.kind === "out" ? place.name : "",
       placeUrl: place.kind === "out" ? place.url : "",
-      items: items.map((item) => ({ name: item.name, nameTh: item.nameTh, grams: item.grams, source: item.source, confidence: item.confidence, portionNote: item.portionNote, per100: item.per100, ingredients: item.ingredients, detail: item.detail })),
+      items: items.map((item) => ({ name: item.name, nameTh: item.nameTh, grams: item.grams, source: item.source, confidence: item.confidence, portionNote: item.portionNote, per100: item.per100, extraUnknown: !item.hasExtra, ingredients: item.ingredients, detail: item.detail })),
     }),
   }, "保存できませんでした。");
   const reanalyze = () => request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze" }) }, "解析し直せませんでした。");
@@ -444,6 +551,9 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
   const keepPhoto = (photoId: string, index: number) => {
     if (!window.confirm(`写真${index + 1}だけを残して、ほかの${meal.photoIds.length - 1}枚を消します。元には戻せません。`)) return;
     void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "keep_photo", photoId }) }, "写真を整理できませんでした。");
+  };
+  const copy = async () => {
+    if (await request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "copy", eatenAt: bangkokLocalToIso(copyAt), mealType: copyType }) }, "複製できませんでした。")) setCopying(false);
   };
   const discard = () => {
     if (window.confirm("この食事を消します。元には戻せません。")) void request(`/api/meals/${meal.id}`, { method: "DELETE" }, "消せませんでした。");
@@ -481,6 +591,14 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
         </div>
       ) : null}
 
+      {editable && !open && items.length ? (
+        <ul className="ml-item-lines" aria-label="品目">
+          {items.map((item, index) => {
+            const n = itemNutrients(item);
+            return <li key={`${item.id}-${index}`}><span>{item.name}<small>{Math.round(item.grams)}g</small></span><span className="ml-item-kcal">{Math.round(n.kcal)}<small>kcal</small></span><small className="ml-item-pfc">P{n.protein.toFixed(1)} F{n.fat.toFixed(1)} C{n.carbs.toFixed(1)}</small></li>;
+          })}
+        </ul>
+      ) : null}
       {editable ? (
         <>
           <button type="button" className="ml-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "閉じる" : `内容を見る・直す(${items.length}品)`}</button>
@@ -522,11 +640,23 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
                   <PlaceFields idPrefix={`edit-${meal.id}`} value={place} recent={recent} disabled={busy} onChange={(next) => { setPlace(next); setDirty(true); }} />
                 </div>
               ) : null}
+              {copying ? (
+                <div className="ml-when-edit ml-copy" role="group" aria-label="食事の複製">
+                  <p className="ml-hint">この食事の品目と場所を写して、別の時刻の食事を作ります(写真・メモは写しません)。</p>
+                  <div className="ml-when">
+                    <input type="datetime-local" aria-label="複製する食事の時刻(バンコク時間)" value={copyAt} disabled={busy} onChange={(event) => setCopyAt(event.target.value)} />
+                    <span className="ml-tz">バンコク時間</span>
+                  </div>
+                  <Chips label="複製する食事の種類" value={copyType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={setCopyType} />
+                  <button type="button" className="add-button" disabled={busy || !copyAt} onClick={() => void copy()}>この内容で複製する</button>
+                </div>
+              ) : null}
               {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
               <div className="ml-actions">
                 <button type="button" className="add-button" disabled={busy || !items.length} onClick={() => void save(true)}>{meal.status === "confirmed" && !dirty ? "確定済み" : "確定する"}</button>
                 {dirty ? <button type="button" className="secondary-button" disabled={busy || !items.length} onClick={() => void save(false)}>確定せずに保存</button> : null}
                 {canSaveAsMenu ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void saveAsMenu()}>マイメニューに保存</button> : null}
+                {meal.status === "confirmed" && !dirty ? <button type="button" className="secondary-button" disabled={busy} aria-expanded={copying} onClick={() => setCopying((value) => !value)}>複製</button> : null}
                 <button type="button" className="cancel-button" disabled={busy} onClick={() => void reanalyze()}>もう一度解析する</button>
                 <button type="button" className="cancel-button" disabled={busy} onClick={discard}>削除</button>
               </div>
@@ -620,5 +750,5 @@ function AnalysisNotes({ meal }: { meal: MealView }) {
 
 /** 成分表(か自分の食品)の食品を、品目として足す(100gから。量は画面で直す) */
 function itemFromFood(hit: FoodHit): EditItem {
-  return { id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100!, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }], detail: { ...EMPTY_DETAIL } };
+  return { id: `new-${crypto.randomUUID()}`, name: hit.name, nameTh: "", grams: 100, source: "manual", confidence: null, portionNote: "", per100: hit.per100!, hasExtra: true, ingredients: [{ label: hit.name, grams: 100, foodCode: hit.foodCode }], detail: { ...EMPTY_DETAIL } };
 }

@@ -1,4 +1,5 @@
-import { DAILY_TARGETS, RADAR_AXES, energyPercent, radarAxes, radarPoint, radarPolygon } from "./lib/meal-radar";
+import { RADAR_AXES, energyPercent, radarAxes, radarPoint, radarPolygon, radarTargetsFrom } from "./lib/meal-radar";
+import type { DailyTargets } from "./lib/meal-targets";
 import { formatNutrient, type Nutrients } from "./lib/meal-nutrients";
 
 /** 1日の栄養の五角形グラフ。外側の五角形が目安(100%)、内側の塗りが、いまの合計。
@@ -9,11 +10,12 @@ const CENTER = SIZE / 2;
 const RADIUS = 78;          // 100%の位置。外側(150%)の分の余白が、ラベルの置き場になる
 const RINGS = [0.5, 1];
 
-export function NutrientRadar({ totals }: { totals: Nutrients }) {
-  const axes = radarAxes(totals);
+export function NutrientRadar({ totals, targets, scopeLabel = "1日" }: { totals: Nutrients; targets: DailyTargets; scopeLabel?: string }) {
+  const radarTargets = radarTargetsFrom(targets);
+  const axes = radarAxes(totals, radarTargets);
   const count = axes.length;
   const kcal = Math.round(totals.kcal);
-  const summary = `${kcal}キロカロリー(1日の目安の${energyPercent(totals.kcal)}%)。${axes.map((axis) => `${axis.label} ${axis.percent}%`).join("、")}`;
+  const summary = `${kcal}キロカロリー(${scopeLabel}の目安の${energyPercent(totals.kcal, radarTargets.kcal)}%)。${axes.map((axis) => `${axis.label} ${axis.percent}%`).join("、")}`;
   return (
     <div className="ml-radar">
       <div className="ml-radar-figure">
@@ -40,10 +42,10 @@ export function NutrientRadar({ totals }: { totals: Nutrients }) {
         </svg>
         <div className="ml-radar-energy">
           <strong>{kcal}</strong><span>kcal</span>
-          <small>目安 {DAILY_TARGETS.kcal}kcal の {energyPercent(totals.kcal)}%</small>
+          <small>目安 {Math.round(radarTargets.kcal)}kcal の {energyPercent(totals.kcal, radarTargets.kcal)}%</small>
         </div>
       </div>
-      <ul className="ml-radar-list" aria-label="1日の目安に対する割合">
+      <ul className="ml-radar-list" aria-label={`${scopeLabel}の目安に対する割合`}>
         {RADAR_AXES.map((axis) => {
           const row = axes.find((entry) => entry.key === axis.key)!;
           return (
@@ -55,7 +57,7 @@ export function NutrientRadar({ totals }: { totals: Nutrients }) {
           );
         })}
       </ul>
-      <p className="ml-hint">100%は、1日の目安(仮置き: 成人男性・ふつうの活動量)。塩分は、目安を超えると赤くなります。</p>
+      <p className="ml-hint">100%は、{scopeLabel}の目安(設定した目標)。塩分は、目安を超えると赤くなります。</p>
     </div>
   );
 }

@@ -2,15 +2,16 @@
  *  1回の env.DB.batch で、その日の食事・確認が要る食事を読み、さらに1回の batch で、それぞれの写真・品目をまとめて読む。 */
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
-import { mealFromRows, type CustomFoodView, type MealRow, type MealView, type MealsModel, type MenuItemView, type MenuView } from "@/app/lib/meal-model";
-import { emptyNutrients, readNutrients, type Nutrients } from "@/app/lib/meal-nutrients";
+import { buildDayStats, groupHistory, type DayStat, type HistoryItem } from "@/app/lib/meal-stats";
+import { targetRowFrom, type TargetRow } from "@/app/lib/meal-targets";
+import { mealFromRows, shiftDay, type BodyLog, type CustomFoodView, type MealRow, type MealView, type MealsModel, type MenuItemView, type MenuView } from "@/app/lib/meal-model";
+import { NUTRIENT_COLUMNS, emptyNutrients, readNutrients, type Nutrients } from "@/app/lib/meal-nutrients";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
 
 const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
 const MENU_LIMIT = 30;
 const CUSTOM_FOOD_LIMIT = 100;
-const NUTRIENT_COLUMNS = "kcal, protein, fat, carbs, sugar, fiber, salt, vit_a, vit_b1, vit_b2, vit_b6, vit_b12, vit_c, vit_d, vit_e, potassium, calcium, magnesium, iron";
 const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note, analysis_notes";
 
 async function assemble(rows: MealRow[]): Promise<MealView[]> {
@@ -30,7 +31,7 @@ async function assemble(rows: MealRow[]): Promise<MealView[]> {
 
 export async function mealsModel(day: string, today: string): Promise<MealsModel> {
   await ensureSchema({ seed: false });
-  const [dayRows, inboxRows, placeRows, menuRows, customRows] = await env.DB.batch([
+  const [dayRows, inboxRows, placeRows, menuRows, customRows, targetRows, bodyToday, bodyLatest] = await env.DB.batch([
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE day = ? AND deleted_at IS NULL ORDER BY eaten_at`).bind(day),
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE status <> 'confirmed' AND deleted_at IS NULL ORDER BY eaten_at DESC LIMIT ?`).bind(INBOX_LIMIT),
     // 店ごとに1行。地図リンクは、その店で最後に貼ったもの
@@ -40,6 +41,11 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
       GROUP BY m.place_name ORDER BY MAX(m.eaten_at) DESC LIMIT ?`).bind(RECENT_PLACES_LIMIT),
     env.DB.prepare(`SELECT id, name, meal_type, items, use_count FROM my_menus WHERE deleted_at IS NULL ORDER BY use_count DESC, updated_at DESC LIMIT ${MENU_LIMIT}`),
     env.DB.prepare(`SELECT food_code, name, note, ${NUTRIENT_COLUMNS} FROM food_composition WHERE source = 'custom' ORDER BY name LIMIT ${CUSTOM_FOOD_LIMIT}`),
+    // その日に効いている目標。その日より前の設定が無ければ、いちばん早い設定を使う(設定した日より前の日も、目安なしにしない)
+    env.DB.prepare(`SELECT effective_from, mode, profile, kcal, pfc, overrides FROM meal_targets
+      ORDER BY (effective_from <= ?1) DESC, CASE WHEN effective_from <= ?1 THEN effective_from END DESC, effective_from ASC LIMIT 1`).bind(day),
+    env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day = ?").bind(day),
+    env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day <= ? ORDER BY day DESC LIMIT 1").bind(day),
   ]);
   const menus = await menuViews((menuRows.results ?? []) as MealRow[]);
   const dayList = (dayRows.results ?? []) as MealRow[];
@@ -54,9 +60,15 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
     recentPlaces: ((placeRows.results ?? []) as MealRow[]).map((row) => ({ name: String(row.place_name), url: String(row.place_url ?? "") })),
     menus,
     customFoods: ((customRows.results ?? []) as MealRow[]).map((row): CustomFoodView => ({ foodCode: String(row.food_code), name: String(row.name), note: String(row.note ?? ""), per100: readNutrients(row) ?? emptyNutrients() })),
+    target: ((targetRows.results ?? [])[0] ? targetRowFrom((targetRows.results ?? [])[0] as MealRow) : null),
+    body: { today: bodyLog((bodyToday.results ?? [])[0] as MealRow | undefined), latest: bodyLog((bodyLatest.results ?? [])[0] as MealRow | undefined) },
     meals: dayList.map((row) => byId.get(String(row.id))!),
     inbox: inboxList.map((row) => byId.get(String(row.id))!),
   };
+}
+
+export function bodyLog(row: MealRow | undefined): BodyLog | null {
+  return row ? { day: String(row.day), weightKg: Number(row.weight_kg), bodyFatPct: row.body_fat_pct === null || row.body_fat_pct === undefined ? null : Number(row.body_fat_pct) } : null;
 }
 
 type RawItem = { foodCode: string; label: string; grams: number; unit?: { name: string; grams: number } };
@@ -111,4 +123,43 @@ export async function searchFoods(term: string): Promise<FoodHit[]> {
   const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const rows = (await env.DB.prepare("SELECT * FROM food_composition WHERE name LIKE ? ESCAPE '\\' ORDER BY (source = 'custom') DESC, length(name), food_code LIMIT 20").bind(pattern).all<MealRow>()).results ?? [];
   return rows.map((row) => ({ foodCode: String(row.food_code), name: String(row.name), per100: readNutrients(row), custom: row.source === "custom", note: String(row.note ?? "") }));
+}
+
+const HISTORY_DAYS = 60;
+const HISTORY_ROW_LIMIT = 300;
+
+/** 履歴から記録するときの候補。過去60日の確定した品目を、名前でまとめる(mealType が空でなければ、その食事の種類に絞る。q は名前の部分一致) */
+export async function historyItems(today: string, mealType: string, term: string): Promise<HistoryItem[]> {
+  await ensureSchema({ seed: false });
+  const since = shiftDay(today, -HISTORY_DAYS);
+  const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, m.eaten_at
+      FROM meals m JOIN meal_items i ON i.meal_id = m.id
+      WHERE m.status = 'confirmed' AND m.deleted_at IS NULL AND m.day >= ?1 AND m.day <= ?2
+        AND (?3 = '' OR m.meal_type = ?3) AND (?4 = '' OR i.name LIKE ?5 ESCAPE '\\')
+      ORDER BY m.eaten_at DESC LIMIT ${HISTORY_ROW_LIMIT}`).bind(since, today, mealType, term, pattern).all<MealRow>()).results ?? [];
+  return groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at) })));
+}
+
+/** 期間(最大92日)の日ごとの集計と、期間の体重。品目は読まず、meals.totals だけを読む */
+export async function statsRange(from: string, to: string): Promise<{ days: DayStat[]; body: BodyLog[]; targets: TargetRow[] }> {
+  await ensureSchema({ seed: false });
+  const [mealRows, bodyRows, targetRows] = await env.DB.batch([
+    env.DB.prepare("SELECT day, meal_type, place_kind, status, totals FROM meals WHERE day >= ? AND day <= ? AND deleted_at IS NULL").bind(from, to),
+    env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day >= ? AND day <= ? ORDER BY day").bind(from, to),
+    // 期間の始まりに効いていた目標(その日以前で最新の1行)と、期間の中で変わった目標
+    env.DB.prepare(`SELECT effective_from, mode, profile, kcal, pfc, overrides FROM meal_targets
+      WHERE effective_from > ?1 AND effective_from <= ?2
+      UNION ALL SELECT * FROM (SELECT effective_from, mode, profile, kcal, pfc, overrides FROM meal_targets WHERE effective_from <= ?1 ORDER BY effective_from DESC LIMIT 1)
+      ORDER BY effective_from`).bind(from, to),
+  ]);
+  const days = buildDayStats(((mealRows.results ?? []) as MealRow[]).map((row) => ({ day: String(row.day), mealType: String(row.meal_type), placeKind: String(row.place_kind), status: String(row.status), totals: row.totals })));
+  const body = ((bodyRows.results ?? []) as MealRow[]).flatMap((row) => bodyLog(row) ?? []);
+  let targets = ((targetRows.results ?? []) as MealRow[]).map(targetRowFrom);
+  if (!targets.length) {
+    // 期間より前に設定が無いときは、いちばん早い設定を使う(設定前の日も、目安なしにしない)
+    const first = (await env.DB.prepare("SELECT effective_from, mode, profile, kcal, pfc, overrides FROM meal_targets ORDER BY effective_from LIMIT 1").first<MealRow>());
+    targets = first ? [targetRowFrom(first)] : [];
+  }
+  return { days, body, targets };
 }

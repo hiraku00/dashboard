@@ -1,6 +1,6 @@
 import { ensureSchema } from "@/db";
-import { MAX_PHOTOS, MAX_PHOTO_BYTES, isMealDay, normalizeMealFields, normalizeMenuItems } from "@/app/lib/meal-input";
-import { createMeal, menuMealItems } from "@/app/lib/meal-store";
+import { MAX_PHOTOS, MAX_PHOTO_BYTES, isMealDay, normalizeMealFields, normalizeMenuItems, normalizePickedItems } from "@/app/lib/meal-input";
+import { createMeal, menuMealItems, pickedMealItems } from "@/app/lib/meal-store";
 import { mealsModel } from "@/app/lib/queries/meal";
 import { route } from "@/app/lib/route";
 import { todoDate } from "@/app/lib/todo-date";
@@ -16,6 +16,8 @@ export const GET = route(async (request: Request) => {
 /** POST /api/meals(multipart/form-data): 食事を1件記録する。写真(photo、最大4枚)はブラウザで縮小した JPEG。
  *  フィールド: eatenAt(タイムゾーン付きISO)・mealType・placeKind・placeName・note・placeLat・placeLng、写真ごとの takenAt(photoTakenAt、photo と同じ順)。
  *  解析は Mac が後から進める(解析待ちで保存して、すぐ返す)。
+ *  履歴・検索から記録するとき(pickedItems: [{ kind: "food", foodCode, label, grams } | { kind: "past", itemId, grams }] の JSON): 解析は通さず、
+ *  成分表か過去の品目の値(サーバーが読み直す)から栄養を計算して、確定で保存する。
  *  マイメニューから記録するとき(menuItems: [{ foodCode, label, grams }] の JSON、menuId 任意): 写真は0〜4枚(任意)。解析は通さず、
  *  成分表(自分の食品を含む)の値から栄養を計算して、確定で保存する(メニューの使用回数も数える)。 */
 export const POST = route(async (request: Request) => {
@@ -39,7 +41,19 @@ export const POST = route(async (request: Request) => {
     menuItems = normalizeMenuItems(parsed);
     if (!menuItems.ok) return Response.json({ error: menuItems.error }, { status: 400 });
   }
-  if (!files.length && !menuItems) return Response.json({ error: "写真を1枚以上付けてください。" }, { status: 400 });
+  const pickedRaw = form.get("pickedItems");
+  let pickedItems: ReturnType<typeof normalizePickedItems> | null = null;
+  if (typeof pickedRaw === "string" && pickedRaw) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(pickedRaw);
+    } catch {
+      return Response.json({ error: "pickedItemsがJSONではありません。" }, { status: 400 });
+    }
+    pickedItems = normalizePickedItems(parsed);
+    if (!pickedItems.ok) return Response.json({ error: pickedItems.error }, { status: 400 });
+  }
+  if (!files.length && !menuItems && !pickedItems) return Response.json({ error: "写真を1枚以上付けてください。" }, { status: 400 });
   if (files.length > MAX_PHOTOS) return Response.json({ error: `写真は${MAX_PHOTOS}枚までです。` }, { status: 400 });
   const takenAt = form.getAll("photoTakenAt").map((entry) => (typeof entry === "string" && entry ? entry : null));
   const photos: { bytes: ArrayBuffer; takenAt: string | null }[] = [];
@@ -57,6 +71,12 @@ export const POST = route(async (request: Request) => {
     if (!built.ok) return Response.json({ error: built.error }, { status: 400 });
     const menuId = form.get("menuId");
     const { id } = await createMeal(fields.fields, photos, { items: built.items, menuId: typeof menuId === "string" && /^[0-9a-f-]{36}$/.test(menuId) ? menuId : null });
+    return Response.json({ id, day: fields.fields.day, status: "confirmed" }, { status: 201 });
+  }
+  if (pickedItems?.ok) {
+    const built = await pickedMealItems(pickedItems.items);
+    if (!built.ok) return Response.json({ error: built.error }, { status: 400 });
+    const { id } = await createMeal(fields.fields, photos, { items: built.items, menuId: null });
     return Response.json({ id, day: fields.fields.day, status: "confirmed" }, { status: 201 });
   }
   const { id } = await createMeal(fields.fields, photos);

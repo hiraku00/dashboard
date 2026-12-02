@@ -1,6 +1,7 @@
 /** 食事記録の画面の形(サーバーが D1 から組み立て、クライアントが描く)。I/O の無い型と純関数だけ。 */
 
-import { emptyNutrients, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
+import { EXTRA_NUTRIENT_KEYS, emptyNutrients, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
+import type { TargetRow } from "./meal-targets.ts";
 import { EMPTY_DETAIL, EMPTY_NOTES, normalizeDetail, normalizeNotes, type AnalysisNotes, type Ingredient, type ItemDetail, type ItemSource, type MealType, type PlaceKind } from "./meal-input.ts";
 
 export type MealStatus = "pending" | "analyzing" | "ready" | "failed" | "confirmed";
@@ -22,6 +23,8 @@ export type MealItemView = {
   confidence: number | null;
   portionNote: string;
   per100: Nutrients;
+  /** per100 に、後から足した栄養素(リン・亜鉛・葉酸・コレステロール)の値が入っているか。古い記録は false(値は「不明」) */
+  hasExtra: boolean;
   ingredients: Ingredient[];
   /** 料理ごとの根拠(写真で見たこと・量の根拠・食べた割合など) */
   detail: ItemDetail;
@@ -63,11 +66,17 @@ export type MealsModel = {
   menus: MenuView[];
   /** 自分で足した食品 */
   customFoods: CustomFoodView[];
+  /** その日に効いている目標(まだ設定していなければ null。画面は仮の値を使う) */
+  target: TargetRow | null;
+  /** その日の体重の記録と、直近の体重(あれば) */
+  body: { today: BodyLog | null; latest: BodyLog | null };
   /** その日の食事(時刻順) */
   meals: MealView[];
   /** 解析待ち・解析中・確認待ち・失敗の食事(新しい順、日をまたいで) */
   inbox: MealView[];
 };
+
+export type BodyLog = { day: string; weightKg: number; bodyFatPct: number | null };
 
 export type RecentPlace = { name: string; url: string };
 
@@ -101,6 +110,12 @@ export function itemTotals(items: Pick<MealItemView, "grams" | "per100">[]): Nut
   return sumNutrients(items.map(itemNutrients));
 }
 
+/** per100(JSON)に、後から足した栄養素のキーが全部あるか */
+function hasExtraKeys(raw: unknown): boolean {
+  const value = parseJson(raw);
+  return Boolean(value && typeof value === "object" && EXTRA_NUTRIENT_KEYS.every((key) => key in (value as Record<string, unknown>)));
+}
+
 /** meals の行と、その食事の写真・品目から、画面の形を作る */
 export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow[]): MealView {
   const items = itemRows.map((item): MealItemView => ({
@@ -112,6 +127,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     confidence: item.confidence === null || item.confidence === undefined ? null : Number(item.confidence),
     portionNote: String(item.portion_note ?? ""),
     per100: readNutrients(item.per100) ?? emptyNutrients(),
+    hasExtra: hasExtraKeys(item.per100),
     ingredients: parseIngredients(item.ingredients),
     detail: normalizeDetail(parseJson(item.detail)) ?? { ...EMPTY_DETAIL },
   }));
@@ -165,4 +181,15 @@ export function bangkokLocal(date: Date): string {
 /** "YYYY-MM-DDTHH:mm"(Asia/Bangkok)をタイムゾーン付きの ISO にする */
 export function bangkokLocalToIso(local: string): string {
   return `${local.length === 16 ? `${local}:00` : local}+07:00`;
+}
+
+/** 食事の種類で絞った合計(解析前の食事は数えない) */
+export function totalsByType(meals: Pick<MealView, "status" | "totals" | "mealType">[], mealType: MealType | "all"): Nutrients {
+  return sumNutrients(meals.filter((meal) => countsInTotals(meal) && (mealType === "all" || meal.mealType === mealType)).map((meal) => meal.totals));
+}
+
+/** 後から足した栄養素の値がそろっている品目の数(数えた食事の品目だけ)。そろっていない項目は、画面に「n品中m品」と出す */
+export function extraCoverage(meals: Pick<MealView, "status" | "items" | "mealType">[], mealType: MealType | "all" = "all"): { known: number; total: number } {
+  const items = meals.filter((meal) => countsInTotals(meal) && (mealType === "all" || meal.mealType === mealType)).flatMap((meal) => meal.items);
+  return { known: items.filter((item) => item.hasExtra).length, total: items.length };
 }

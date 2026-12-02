@@ -24,16 +24,26 @@ export const NUTRIENTS = [
   { key: "calcium", label: "カルシウム", unit: "mg", group: "mineral", digits: 0 },
   { key: "magnesium", label: "マグネシウム", unit: "mg", group: "mineral", digits: 0 },
   { key: "iron", label: "鉄", unit: "mg", group: "mineral", digits: 1 },
+  { key: "phosphorus", label: "リン", unit: "mg", group: "mineral", digits: 0 },
+  { key: "zinc", label: "亜鉛", unit: "mg", group: "mineral", digits: 1 },
+  { key: "folate", label: "葉酸", unit: "µg", group: "vitamin", digits: 0 },
+  { key: "cholesterol", label: "コレステロール", unit: "mg", group: "other", digits: 0 },
 ] as const;
+
+/** 後から足した項目。それより前に保存した品目の per100 には、このキーが無い(0 ではなく「不明」) */
+export const EXTRA_NUTRIENT_KEYS = ["phosphorus", "zinc", "folate", "cholesterol"] as const;
+export const isExtraNutrient = (key: string): boolean => (EXTRA_NUTRIENT_KEYS as readonly string[]).includes(key);
 
 export type NutrientKey = (typeof NUTRIENTS)[number]["key"];
 export type Nutrients = Record<NutrientKey, number>;
 export type NutrientGroup = (typeof NUTRIENTS)[number]["group"];
 
 export const NUTRIENT_KEYS: NutrientKey[] = NUTRIENTS.map((nutrient) => nutrient.key);
-export const NUTRIENT_GROUP_LABEL: Record<NutrientGroup, string> = { main: "主要", vitamin: "ビタミン", mineral: "ミネラル" };
+export const NUTRIENT_GROUP_LABEL: Record<NutrientGroup, string> = { main: "主要", vitamin: "ビタミン", mineral: "ミネラル", other: "その他" };
 
 /** 1品目・100gあたりの値の上限(これを超えるのは桁の間違い。油脂でも kcal は 900 台、塩でも塩分は 100g) */
+export const NUTRIENT_COLUMNS = NUTRIENT_KEYS.join(", ");
+
 const MAX_PER100 = 100_000;
 
 export function emptyNutrients(): Nutrients {
