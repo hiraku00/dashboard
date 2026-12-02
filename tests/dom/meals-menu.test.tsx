@@ -65,7 +65,7 @@ test("recording sends the day's foods and grams as menuItems, with the menu's id
   fireEvent.click(screen.getByRole("button", { name: /この内容で記録する/ }));
 
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit?][]).find(([, sent]) => sent?.method)! as [string, RequestInit];
   expect(url).toBe("/api/meals");
   const form = init.body as FormData;
   expect(form.get("menuId")).toBe("00000000-0000-4000-8000-000000000001");
@@ -125,7 +125,7 @@ test("the manager lists menus with their total kcal, and a new menu needs a name
   fireEvent.click(save);
 
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+  const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit?][]).find(([, sent]) => sent?.method)! as [string, RequestInit];
   expect(url).toBe("/api/meals/menus");
   expect(JSON.parse(String(init.body))).toEqual({ name: "朝の納豆", mealType: "", items: [{ foodCode: "04046", label: "糸引き納豆", grams: 45 }] });
 });
@@ -145,7 +145,7 @@ test("duplicating a menu opens a new one with the same foods under a copied name
   fireEvent.click(screen.getAllByRole("button", { name: "保存する" }).at(-1)!);
 
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+  const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit?][]).find(([, sent]) => sent?.method)! as [string, RequestInit];
   expect(url).toBe("/api/meals/menus");                                                  // 元のメニューへのPUTではなく、新規のPOST
   expect(init.method).toBe("POST");
   expect(JSON.parse(String(init.body))).toEqual({ name: "夜の定番(塩麹)", mealType: "dinner", items: [
@@ -169,7 +169,7 @@ test("a custom food is made from a label: it needs a name and an energy, and sen
   expect(add.disabled).toBe(false);
   fireEvent.click(add);
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit?][]).find(([, sent]) => sent?.method)! as [string, RequestInit];
   expect(url).toBe("/api/meals/custom-foods");
   expect(JSON.parse(String(init.body))).toEqual({ name: "シラチャー", note: "", basisGrams: 15, values: { kcal: 15 }, sodiumMg: 450 });
 });
@@ -225,7 +225,26 @@ test("in the menu editor a unit is set on a food (name and grams per unit) and s
   fireEvent.click(screen.getByRole("button", { name: "ブロッコリーを1房増やす" }));
   fireEvent.click(screen.getByRole("button", { name: "保存する" }));
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+  const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit?][]).find(([, sent]) => sent?.method)! as [string, RequestInit];
   expect(url).toBe("/api/meals/menus/00000000-0000-4000-8000-000000000004");
   expect(JSON.parse(String(init.body)).items).toEqual([{ foodCode: "06395", label: "ブロッコリー", grams: 120, unitName: "房", unitGrams: 20 }]);
+});
+
+test("a menu can be built from past records: a dish is split into its foods, and one without a breakdown cannot be added", async () => {
+  const history = [
+    { itemId: "i1", name: "焼き鯖", grams: 121.5, per100: per100(260), count: 1, lastAt: "", parts: [
+      { foodCode: "10160", label: "さば(焼き)", grams: 120, per100: per100(264) },
+      { foodCode: "17012", label: "食塩", grams: 1.5, per100: per100(0) },
+    ] },
+    { itemId: "i2", name: "包装の菓子", grams: 40, per100: per100(500), count: 1, lastAt: "", parts: [] },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: history }))));
+  render(<MenuManager model={MODEL} onChanged={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "＋ 新しいメニュー" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: "焼き鯖をメニューに足す" }));
+  expect((screen.getByLabelText("さば(焼き)の量(g)") as HTMLInputElement).value).toBe("120");
+  expect(screen.getByLabelText("食塩の量(g)")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "焼き鯖を追加済み" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "包装の菓子をメニューに足す" }) as HTMLButtonElement).disabled).toBe(true);
 });

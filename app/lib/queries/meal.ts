@@ -125,20 +125,43 @@ export async function searchFoods(term: string): Promise<FoodHit[]> {
   return rows.map((row) => ({ foodCode: String(row.food_code), name: String(row.name), per100: readNutrients(row), custom: row.source === "custom", note: String(row.note ?? "") }));
 }
 
+/** 過去の品目を食材に分けて、成分表の100gあたりの値を付ける(マイメニューに足すとき)。量は、品目の重さに合わせて按分する。
+ *  包装の栄養表示から読んだ品目・内訳の無い品目・成分表に無い食材がある品目は、値が変わってしまうので分けない(空) */
+async function withIngredientParts(items: HistoryItem[], byId: Map<string, MealRow>): Promise<HistoryItem[]> {
+  const raw = items.map((item) => {
+    const row = byId.get(item.itemId);
+    const list = row && row.source !== "label" ? parseJson(row.ingredients) : [];
+    const entries = Array.isArray(list) ? list : [];
+    const parts = entries.flatMap((entry) => rawItem(entry) ?? []).filter((part) => part.foodCode && part.grams > 0);
+    return parts.length === entries.length ? parts : [];
+  });
+  const views = await menuViews(raw.map((parts, index) => ({ id: items[index].itemId, items: JSON.stringify(parts) })));
+  return items.map((item, index) => {
+    const found = views[index].items;
+    if (!raw[index].length || found.length !== raw[index].length) return { ...item, parts: [] };
+    const factor = item.grams / found.reduce((sum, part) => sum + part.grams, 0);
+    return {
+      ...item,
+      parts: found.map((part) => ({ ...part, label: found.length === 1 ? item.name : part.label, grams: Math.round(part.grams * factor * 10) / 10 })),
+    };
+  });
+}
+
 const HISTORY_DAYS = 60;
 const HISTORY_ROW_LIMIT = 300;
 
 /** 履歴から記録するときの候補。過去60日の確定した品目を、名前でまとめる(mealType が空でなければ、その食事の種類に絞る。q は名前の部分一致) */
-export async function historyItems(today: string, mealType: string, term: string): Promise<HistoryItem[]> {
+export async function historyItems(today: string, mealType: string, term: string, withParts = false): Promise<HistoryItem[]> {
   await ensureSchema({ seed: false });
   const since = shiftDay(today, -HISTORY_DAYS);
   const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, m.eaten_at
+  const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, i.source, i.ingredients, m.eaten_at
       FROM meals m JOIN meal_items i ON i.meal_id = m.id
       WHERE m.status = 'confirmed' AND m.deleted_at IS NULL AND m.day >= ?1 AND m.day <= ?2
         AND (?3 = '' OR m.meal_type = ?3) AND (?4 = '' OR i.name LIKE ?5 ESCAPE '\\')
       ORDER BY m.eaten_at DESC LIMIT ${HISTORY_ROW_LIMIT}`).bind(since, today, mealType, term, pattern).all<MealRow>()).results ?? [];
-  return groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at) })));
+  const items = groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at) })));
+  return withParts ? withIngredientParts(items, new Map(rows.map((row) => [String(row.id), row]))) : items;
 }
 
 /** 期間(最大92日)の日ごとの集計と、期間の体重。品目は読まず、meals.totals だけを読む */

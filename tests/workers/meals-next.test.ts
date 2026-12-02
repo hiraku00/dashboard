@@ -89,6 +89,11 @@ describe("recording from history / search", () => {
     expect(found[0].count).toBeGreaterThanOrEqual(2);
     expect(found[0].per100.kcal).toBe(156);
 
+    // parts=1 は、品目を食材に分けて返す(量は、最後に記録した品目の重さに合わせる)。付けなければ返さない
+    expect(found[0].parts).toBeUndefined();
+    const split = (await (await historyGet(new Request("http://x/api/meals/history?parts=1&q=ご飯"))).json()) as Json;
+    expect(split.items.find((item: Json) => item.name === "ご飯").parts).toMatchObject([{ foodCode: "P-RICE", label: "ご飯", grams: found[0].grams }]);
+
     // 過去の品目は、量だけ変えて、栄養は D1 の値から計算される
     const copy = await recordPicked([{ kind: "past", itemId, grams: 50 }], { eatenAt: "2026-11-26T12:00:00+07:00", mealType: "lunch" });
     expect(copy.response.status).toBe(201);
