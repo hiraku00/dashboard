@@ -55,7 +55,7 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
 
   return (
     <main className="portal-shell asset-workspace daily-report-workspace">
-      <PortalHeader title="食事" active="/meals">
+      <PortalHeader title="食事" active="/meals" tabsSticky>
         <nav className="asset-tabs" aria-label="食事 メニュー">
           {TABS.map(([id, label]) => (
             <button key={id} type="button" className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => selectTab(id)}>{label}</button>
@@ -336,8 +336,8 @@ export function DayTab({ model, onChanged, onRecord }: { model: MealsModel; onCh
           {model.day < model.today ? (
             <Link className="dr-step" href={mealsHref(shiftDay(model.day, 1), "day")} prefetch={false} aria-label="次の日">›</Link>
           ) : <span className="dr-step is-disabled" aria-label="次の日はありません">›</span>}
+          <span className="mp-period-label">({weekdayLabel(model.day)})</span>
         </div>
-        <span className="mp-period-label">{dayLabel(model.day)}</span>
         {model.day !== model.today ? <Link className="dr-current" href={mealsHref(model.today, "day")} prefetch={false}>今日へ</Link> : null}
       </div>
       {editingTarget ? <TargetSheet row={model.target} day={model.day} today={model.today} onSaved={onChanged} onClose={() => setEditingTarget(false)} /> : null}
@@ -358,7 +358,6 @@ export function DayTab({ model, onChanged, onRecord }: { model: MealsModel; onCh
           </>
         ) : <p className="dr-note">この日の食事はまだありません。</p>}
       </Panel>
-      <BodyLine model={model} onChanged={onChanged} />
       <Panel title="食事">
         <div className="md-groups">
           {MEAL_TYPES.map((type) => {
@@ -372,13 +371,14 @@ export function DayTab({ model, onChanged, onRecord }: { model: MealsModel; onCh
                   <span>{itemCount ? `${itemCount}品` : ""}</span>
                   <strong>{meals.length ? <>{kcal}<small> kcal</small></> : null}</strong>
                 </header>
-                {meals.length ? <div className="ml-cards">{meals.map((meal) => <MealCard key={cardKey(meal)} meal={meal} recent={model.recentPlaces} onChanged={onChanged} />)}</div> : null}
+                {meals.length ? <div className="ml-cards">{meals.map((meal) => <MealCard key={cardKey(meal)} meal={meal} recent={model.recentPlaces} grouped onChanged={onChanged} />)}</div> : null}
                 <button type="button" className="md-record" onClick={() => onRecord(type)}>＋ {MEAL_TYPE_LABEL[type]}を記録</button>
               </section>
             );
           })}
         </div>
       </Panel>
+      <BodyLine model={model} onChanged={onChanged} />
     </div>
   );
 }
@@ -470,7 +470,7 @@ function PlaceLabel({ meal }: { meal: MealView }) {
     : <>🍽 {name}</>;
 }
 
-export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView; recent: RecentPlace[]; showDay?: boolean; onChanged: () => void }) {
+export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: MealView; recent: RecentPlace[]; showDay?: boolean; grouped?: boolean; onChanged: () => void }) {
   const [items, setItems] = useState<EditItem[]>(meal.items);
   const [eatenAt, setEatenAt] = useState(() => bangkokLocal(new Date(meal.eatenAt)));
   const [mealType, setMealType] = useState<MealType>(meal.mealType);
@@ -572,7 +572,7 @@ export function MealCard({ meal, recent, showDay, onChanged }: { meal: MealView;
           ))}
         </div>
         <div className="ml-card-title">
-          <strong>{showDay ? `${dayLabel(meal.day)} ` : ""}{timeLabel(meal.eatenAt)} {MEAL_TYPE_LABEL[meal.mealType]}</strong>
+          <strong>{showDay ? `${dayLabel(meal.day)} ` : ""}{timeLabel(meal.eatenAt)}{grouped ? "" : ` ${MEAL_TYPE_LABEL[meal.mealType]}`}</strong>
           <span><PlaceLabel meal={meal} />{meal.note ? `・${meal.note}` : ""}</span>
           <span className={`ml-status is-${meal.status}`}>{STATUS_LABEL[meal.status]}</span>
         </div>

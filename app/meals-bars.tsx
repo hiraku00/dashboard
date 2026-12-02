@@ -27,7 +27,7 @@ export function NutrientBar({ nutrientKey, value, target, coverage }: { nutrient
     return (
       <div className="mb-row">
         <div className="mb-head"><span>{info.label}</span><strong>{fmt(nutrientKey, value)}<small>{info.unit}</small></strong></div>
-        {partial ? <p className="mb-partial">{coverage!.total}品中{coverage!.known}品の値</p> : null}
+        {partial ? <p className="mb-partial" title="古い記録の品目には、この栄養素の値がありません">{coverage!.known}/{coverage!.total}品の値のみ</p> : null}
       </div>
     );
   }
