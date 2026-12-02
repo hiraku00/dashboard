@@ -15,6 +15,7 @@ describe("usageGroupOf", () => {
     expect(usageGroupOf("daily_reports")).toBe("dailyReports");
     expect(usageGroupOf("daily_report_tag_days")).toBe("dailyReports");
     expect(usageGroupOf("morning_pages")).toBe("morningPages");
+    for (const table of ["meals", "meal_items", "meal_photos", "meal_analyses", "meal_targets", "food_composition", "body_logs", "my_dishes", "my_menus"]) expect(usageGroupOf(table)).toBe("meals");
     expect(usageGroupOf("storage_objects")).toBe("system");
     expect(usageGroupOf("d1_table_usage_daily")).toBe("system");
   });
