@@ -1586,3 +1586,5 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
   .portal-chrome.is-tabs-sticky > .asset-tabs { position:sticky; top:0; z-index:1000; margin:0 -12px; padding:6px 12px 0; border-bottom:1px solid rgba(60,60,67,.12); background:rgba(238,240,245,.94); backdrop-filter:blur(18px) saturate(150%); }
   .portal-chrome.is-tabs-sticky > .portal-header { padding-top:14px; }
 }
+/* メニュー作成の履歴は、下の「食品を探す」と「保存する」が遠くならないように、中でスクロールする */
+.mp-history[aria-label="足せる履歴"] { max-height:300px; overflow-y:auto; }

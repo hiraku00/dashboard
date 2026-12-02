@@ -1,5 +1,6 @@
 /** 食事の推移・履歴の集計。I/O の無い純関数だけ。docs/meal-next-design.md §6・§7。 */
 
+import type { MenuItemView } from "./meal-model.ts";
 import { MEAL_TYPES, type MealType } from "./meal-input.ts";
 import { emptyNutrients, readNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 import { shiftDay } from "./meal-model.ts";
@@ -80,7 +81,9 @@ export function outShare(days: DayStat[]): { out: number; total: number; percent
 
 export type HistoryRow = { id: string; name: string; grams: number; per100: Nutrients; eatenAt: string };
 /** 過去の品目(同じ名前でまとめたもの)。量と栄養(100gあたり)は、最後に記録したもの。itemId は、その最後の品目 */
-export type HistoryItem = { itemId: string; name: string; grams: number; per100: Nutrients; count: number; lastAt: string };
+export type HistoryItem = { itemId: string; name: string; grams: number; per100: Nutrients; count: number; lastAt: string;
+  /** 食材に分けたもの(マイメニューに足すとき)。分けられない品目は空。?parts=1 のときだけ付く */
+  parts?: MenuItemView[] };
 export const HISTORY_LIMIT = 30;
 
 /** 過去の品目(新しい順)を、同じ名前でまとめる。量とカロリーは最後に記録したもの。回数の多い順(同じなら新しい順) */

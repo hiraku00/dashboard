@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
 import { MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
 import { bangkokLocal, bangkokLocalToIso, type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
+import type { HistoryItem } from "./lib/meal-stats";
 import { NUTRIENTS, scaleNutrients, sumNutrients, type Nutrients } from "./lib/meal-nutrients";
 import { Chips, CustomFoodForm, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
 
@@ -355,6 +356,7 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
                   onRemove={() => setEditing({ ...editing, items: editing.items.filter((_, at) => at !== index) })} />
               ))}
             </ul>
+            <HistoryParts mealType={editing.mealType} chosen={editing.items} disabled={busy} onPick={(parts) => setEditing({ ...editing, items: [...editing.items, ...parts] })} />
             <FoodPicker disabled={busy} onPick={(hit) => setEditing({ ...editing, items: [...editing.items, fromHit(hit)] })} placeholder="食材を探す(例: ブロッコリー、納豆)" />
             {editing.items.length ? <MacroLine totals={totalOf(editing.items)} /> : null}
             {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
@@ -387,6 +389,53 @@ export function MenuManager({ model, onChanged }: { model: MealsModel; onChanged
         </div>
       </Panel>
     </div>
+  );
+}
+
+/** 過去に記録した品目(写真で解析した料理も)を選んで、食材に分けてメニューに足す。条件は「履歴・検索で記録」と同じ(検索語があれば食事の種類を問わない) */
+function HistoryParts({ mealType, chosen, disabled, onPick }: { mealType: MealType | ""; chosen: MenuItemView[]; disabled?: boolean; onPick: (parts: MenuItemView[]) => void }) {
+  const [term, setTerm] = useState("");
+  const [history, setHistory] = useState<HistoryItem[] | null>(null);
+  const query = term.trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/meals/history?parts=1&mealType=${query ? "" : mealType}&q=${encodeURIComponent(query)}`);
+        const body = await response.json().catch(() => null) as { items?: HistoryItem[] } | null;
+        if (!cancelled) setHistory(response.ok ? body?.items ?? [] : []);
+      } catch {
+        if (!cancelled) setHistory([]);
+      }
+    }, query ? 300 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [mealType, query]);
+
+  const has = (part: MenuItemView) => chosen.some((item) => item.foodCode === part.foodCode && item.label === part.label);
+
+  return (
+    <>
+      <h3 className="mp-subhead">履歴から選ぶ(過去60日)</h3>
+      <input type="search" className="ml-memo-line" aria-label="履歴を探して足す" placeholder="履歴を探す(例: 鯖)" value={term} disabled={disabled} onChange={(event) => setTerm(event.target.value)} />
+      {history === null ? <p className="dr-note">読み込み中…</p> : history.length ? (
+        <ul className="mp-history" aria-label="足せる履歴">
+          {history.map((item) => {
+            const parts = item.parts ?? [];
+            const picked = parts.length > 0 && parts.every(has);
+            return (
+              <li key={item.itemId}>
+                <button type="button" disabled={disabled || picked || !parts.length} aria-pressed={picked} aria-label={`${item.name}を${picked ? "追加済み" : "メニューに足す"}`} onClick={() => onPick(parts)}>
+                  <span className="mp-name">{item.name}<small>{parts.length ? `${Math.round(item.grams)}g・食材${parts.length}つ` : "食材の内訳が無いので足せません"}</small></span>
+                  <span className="mp-kcal">{Math.round((item.per100.kcal * item.grams) / 100)}<small>kcal</small></span>
+                  <span className="mp-add" aria-hidden="true">{picked ? "✓" : "＋"}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="dr-note">履歴に見つかりませんでした。下の成分表から探せます。</p>}
+    </>
   );
 }
 
