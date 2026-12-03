@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { TakenAtSource } from "./lib/exif";
 import { MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
 import { bangkokLocal, bangkokLocalToIso, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
 import type { HistoryItem } from "./lib/meal-stats";
 import { scaleNutrients, sumNutrients } from "./lib/meal-nutrients";
-import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
+import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
 import { IngredientRow, MacroLine } from "./meals-menu";
+import { AttachedPhotos, useAttachedPhotos } from "./meals-photos";
 
 /** 履歴・検索から記録する(docs/meal-next-design.md §6)。過去60日によく食べた品目か、成分表の食品を選び、量だけ直して記録する(解析なし・すぐ確定)。
  *  過去の品目は、その栄養値をサーバーが読み直す(画面からは、品目の id と量だけを送る)。 */
@@ -33,6 +35,20 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const cache = useRef(new Map<string, HistoryItem[]>());
   const placeTouched = useRef(false);
+  // 食事の種類を自分で選んだ(日別から指定して来た)あとは、写真の時刻からの既定で上書きしない
+  const typeTouched = useRef(Boolean(presetType));
+  const [timeSource, setTimeSource] = useState<TakenAtSource | null>(null);
+  const attached = useAttachedPhotos({
+    onTakenAt: (takenAt, source) => {
+      // 写真に時刻が無いときは、いまの値(日別で選んだ日)を変えない
+      if (source === "now") return;
+      const local = bangkokLocal(takenAt);
+      setEatenAt(local);
+      setTimeSource(source);
+      if (!typeTouched.current) changeType(defaultMealType(hourOf(local)));
+    },
+    onError: (text) => setMessage({ kind: "error", text }),
+  });
 
   // 履歴は、食事の種類か検索語を変えて300ms待ってから読む(同じ条件は覚えておく)
   useEffect(() => {
@@ -95,11 +111,15 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
       form.set("placeUrl", place.kind === "out" ? place.url : "");
       form.set("note", note);
       form.set("pickedItems", JSON.stringify(rows.map((row) => (row.pick.kind === "past" ? { kind: "past", itemId: row.pick.itemId, grams: row.grams } : { kind: "food", foodCode: row.pick.foodCode, label: row.label, grams: row.grams }))));
+      attached.appendTo(form);
       const response = await fetch("/api/meals", { method: "POST", body: form });
       if (!response.ok) { setMessage({ kind: "error", text: await errorOf(response, "保存できませんでした。時間をおいてもう一度試してください。") }); return; }
       const kcal = Math.round(totals.kcal);
       setRows([]);
       setNote("");
+      attached.clear();
+      setTimeSource(null);
+      typeTouched.current = Boolean(presetType);
       cache.current.clear();
       setEatenAt(nowLocal());
       setMessage({ kind: "ok", text: `${rows.length}品を ${kcal}kcal で記録しました。` });
@@ -114,7 +134,7 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
   return (
     <Panel title="履歴・検索で記録" sub="前に食べた物や成分表から選んで、量だけ直す(解析なし・すぐ確定)">
       <div className="ml-form">
-        <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={changeType} />
+        <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={(type) => { typeTouched.current = true; changeType(type); }} />
         <input type="search" className="ml-memo-line" aria-label="履歴を探す" placeholder="履歴を探す(例: ガパオ)。空なら、この食事によく食べる物" value={term} disabled={busy} onChange={(event) => setTerm(event.target.value)} />
         {matchedMenus.length ? (
           <>
@@ -169,15 +189,20 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
           <section className="ml-section" aria-label="いつ">
             <h3>いつ</h3>
             <div className="ml-when">
-              <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => setEatenAt(event.target.value)} />
+              <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
               <span className="ml-tz">バンコク時間</span>
             </div>
+            {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
           </section>
           <section className="ml-section" aria-label="どこで">
             <h3>どこで</h3>
             <PlaceFields key={placeKey} idPrefix="pick" value={place} recent={model.recentPlaces} disabled={busy} onChange={(next) => { placeTouched.current = true; setPlace(next); }} />
           </section>
-          <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(任意)" disabled={busy} onChange={(event) => setNote(event.target.value)} />
+          <section className="ml-section" aria-label="写真とメモ">
+            <h3>写真・メモ(任意)</h3>
+            <AttachedPhotos attached={attached} disabled={busy} />
+            <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(任意)" disabled={busy} onChange={(event) => setNote(event.target.value)} />
+          </section>
         </MoreDetails>
 
         {message ? <p className={`notice ml-notice is-${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}

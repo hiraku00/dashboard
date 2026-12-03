@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
-import { resizeToJpeg } from "./lib/image-resize";
-import { MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
+import type { TakenAtSource } from "./lib/exif";
+import { MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
 import { bangkokLocal, bangkokLocalToIso, type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
 import type { HistoryItem } from "./lib/meal-stats";
 import { NUTRIENTS, scaleNutrients, sumNutrients, type Nutrients } from "./lib/meal-nutrients";
 import { Chips, CustomFoodForm, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
+import { AttachedPhotos, useAttachedPhotos } from "./meals-photos";
 
 /** マイメニュー(よく食べる食事の定番セット)と、料理(作り方の違いをまとめたもの)。
  *  記録タブでは、メニューを選んで、料理ごとに作り方を選び、その日のグラムだけ直して記録する(解析なし・すぐ確定)。
@@ -104,14 +104,23 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
   const [place, setPlace] = useState<PlaceValue>({ kind: "home", name: "", url: "", lat: null, lng: null });
   const [placeKey, setPlaceKey] = useState(0);
   const [note, setNote] = useState("");
-  const [photos, setPhotos] = useState<{ blob: Blob; url: string; takenAt: Date; source: TakenAtSource }[]>([]);
   const [timeSource, setTimeSource] = useState<TakenAtSource | null>(null);
   // 食事の種類・場所を自分で選んだあとは、写真の時刻からの既定で上書きしない
   const typeTouched = useRef(false);
   const placeTouched = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const attached = useAttachedPhotos({
+    onTakenAt: (takenAt, source) => {
+      const local = bangkokLocal(takenAt);
+      setEatenAt(local);
+      setTimeSource(source);
+      const type = menu?.mealType || defaultMealType(hourOf(local));
+      if (!typeTouched.current) setMealType(type);
+      if (!placeTouched.current) setPlace((current) => ({ ...current, kind: defaultPlaceKind(typeTouched.current ? mealType : type) }));
+    },
+    onError: (text) => setMessage({ kind: "error", text }),
+  });
 
   // いまの時間帯の食事に合うメニューを先に出す(同じ中では、よく使う順)
   const hourType = defaultMealType(hourOf(eatenAt));
@@ -135,40 +144,11 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
   }
 
   function reset() {
-    photos.forEach((photo) => URL.revokeObjectURL(photo.url));
+    attached.clear();
     setMenuId(null);
     setRows([]);
-    setPhotos([]);
     setNote("");
     setTimeSource(null);
-  }
-
-  async function pickPhotos(files: FileList | null) {
-    if (!files?.length) return;
-    const next: { blob: Blob; url: string; takenAt: Date; source: TakenAtSource }[] = [];
-    const now = new Date();
-    for (const file of [...files].slice(0, Math.max(0, MAX_PHOTOS - photos.length))) {
-      try {
-        // 食べた時刻は、写真の撮影時刻(EXIF)→ ファイルの日時 → いま、の順(写真で記録する画面と同じ)
-        const taken = pickTakenAt(readExif(await file.arrayBuffer()).takenAt, file.lastModified || null, now);
-        const blob = await resizeToJpeg(file);
-        next.push({ blob, url: URL.createObjectURL(blob), takenAt: taken.at, source: taken.source });
-      } catch (error) {
-        setMessage({ kind: "error", text: error instanceof Error ? error.message : "写真を読み込めませんでした。" });
-      }
-    }
-    if (input.current) input.current.value = "";
-    if (!next.length) return;
-    const all = [...photos, ...next];
-    const rank = (source: TakenAtSource) => (source === "exif" ? 0 : source === "file" ? 1 : 2);
-    const best = [...all].sort((a, b) => rank(a.source) - rank(b.source) || a.takenAt.getTime() - b.takenAt.getTime())[0];
-    const local = bangkokLocal(best.takenAt);
-    setEatenAt(local);
-    setTimeSource(best.source);
-    const type = menu?.mealType || defaultMealType(hourOf(local));
-    if (!typeTouched.current) setMealType(type);
-    if (!placeTouched.current) setPlace((current) => ({ ...current, kind: defaultPlaceKind(typeTouched.current ? mealType : type) }));
-    setPhotos(all);
   }
 
   async function submit() {
@@ -185,7 +165,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
       form.set("note", note);
       form.set("menuId", menu.id);
       form.set("menuItems", JSON.stringify(rows.map((row) => ({ foodCode: row.foodCode, label: row.label, grams: row.grams }))));
-      photos.forEach((photo, index) => form.append("photo", photo.blob, `meal-${index + 1}.jpg`));
+      attached.appendTo(form);
       const response = await fetch("/api/meals", { method: "POST", body: form });
       if (!response.ok) {
         setMessage({ kind: "error", text: await errorOf(response, "保存できませんでした。時間をおいてもう一度試してください。") });
@@ -248,16 +228,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
               </section>
               <section className="ml-section" aria-label="写真とメモ">
                 <h3>写真・メモ(任意)</h3>
-                <div className="ml-photos">
-                  {photos.map((photo, index) => (
-                    <div key={photo.url} className="ml-photo">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={photo.url} alt={`写真${index + 1}`} />
-                      <button type="button" aria-label={`写真${index + 1}を外す`} disabled={busy} onClick={() => setPhotos((current) => { URL.revokeObjectURL(current[index].url); return current.filter((_, at) => at !== index); })}>×</button>
-                    </div>
-                  ))}
-                  {photos.length < MAX_PHOTOS ? <label className="ml-add-photo"><span aria-hidden="true">＋</span>写真<input ref={input} type="file" accept="image/*" multiple disabled={busy} onChange={(event) => void pickPhotos(event.target.files)} /></label> : null}
-                </div>
+                <AttachedPhotos attached={attached} disabled={busy} />
                 <input type="text" aria-label="メモ" value={note} maxLength={300} placeholder="メモ(例: 今日は鶏むねが小さめ)" disabled={busy} onChange={(event) => setNote(event.target.value)} />
               </section>
             </MoreDetails>
