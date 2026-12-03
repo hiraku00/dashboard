@@ -43,14 +43,15 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
 .search .search-limit { top:50%; left:auto; right:10px; transform:translateY(-50%); font-size:11px; color:var(--muted); }
 .search-limit { position:absolute; font-size:11px; color:var(--muted); letter-spacing:.02em; pointer-events:none; }
 .notice { margin:8px 24px 0; border:1px solid rgba(10,132,255,.28); border-radius:10px; background:var(--blue-soft); color:#0057aa; padding:8px 10px; font-size:12px; }.toast-notice { position:fixed; z-index:1300; top:92px; right:24px; width:min(360px,calc(100vw - 48px)); margin:0; box-shadow:0 10px 28px rgba(24,39,75,.14); }.item-list { padding:0 24px; }.table-scroll { overflow-x:auto; }.content-table { width:100%; min-width:1162px; border-collapse:collapse; table-layout:fixed; }.content-table th { height:34px; border-bottom:1px solid var(--line-strong); background:var(--surface-solid); color:var(--faint); font-size:11px; font-weight:750; letter-spacing:.045em; text-align:left; white-space:nowrap; }.content-table td { height:56px; border-bottom:1px solid var(--line); padding:6px 8px 6px 0; vertical-align:middle; overflow:hidden; }.content-table tbody tr { height:56px; transition:background-color 150ms ease; }.content-table tbody tr:hover { background:rgba(10,132,255,.04); }.table-scroll.is-loading { opacity:.5; pointer-events:none; transition:opacity 150ms ease; }
-.content-table .col-type { width:42px; }
-.content-table .col-creator { width:12%; }
+.content-table .col-type { width:32px; }
+.content-table .col-creator { width:10.8%; }
 .content-table .col-thumb { width:88px; }
 .content-table .col-date { width:96px; }
 .content-table .col-status { width:104px; }
 .content-table .col-links { width:70px; }
 .content-table .col-texttube { width:72px; }
 .content-table .col-action { width:50px; }
+@media (min-width:761px) { .table-scroll:has(.col-type) { margin-left:-14px; } }
 .thumb-cell { padding-left:0; padding-right:12px; }
 .thumb-cell img { display:block; width:72px; height:40px; border-radius:6px; background:var(--line); object-fit:cover; }
 .type-cell { text-align:center; }.type-mark { display:grid; place-items:center; width:25px; height:25px; margin:auto; border-radius:7px; color:#fff; font-size:11px; font-weight:750; }.type-movie { background:var(--movie); }.type-audio { background:var(--audio); }.type-text { background:var(--text); }.type-other { background:var(--other); }
