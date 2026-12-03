@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { PortalHeader } from "./portal-nav";
 import { readErrorMessage, readJson } from "./lib/json";
-import { inferBroadcaster, siteOf } from "./lib/openchat-meta.ts";
+import { displayLinkLabel, inferBroadcaster, siteOf } from "./lib/openchat-meta.ts";
 import { ChipGroup, CountFilter, EmptyState, ListHeading, Pagination } from "./list-ui";
 import { formatPostedAt, watchedKey, type Program, type ProgramCounts, type ProgramKind, type ProgramSort, type ProgramWatch, type WatchedInfo, type WatchedLinks } from "./lib/openchat-query.ts";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes, utf8ByteLength } from "./lib/sql-text.ts";
@@ -45,9 +45,9 @@ export function titleLines(program: Program): { title: string } {
   return { title: program.meta.episodeTitle };
 }
 
-/** リンクの表示名: ラベルがあればそれ、なければサイト名(NHK ONE・WBS など。openchat-meta.ts の SITES)、なければドメイン。 */
+/** リンクの表示名: ラベルがあればそれ、なければサイト名(NHK・テレ東 など。openchat-meta.ts の SITES)、なければドメイン。 */
 export function linkText(url: string, label: string) {
-  if (label) return label;
+  if (label) return displayLinkLabel(url, label);
   const site = siteOf(url);
   if (site) return site.name;
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }

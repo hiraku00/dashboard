@@ -65,13 +65,13 @@ test("a TV site's broadcaster fills 人物・媒体 only while it is blank", () 
   const url = "https://www.web.nhk/tv/an/gendai/pl/series-tep-ABCDEFGHIJ/ep/KLMNOPQRST";
   expect(applyLinkPreview(draft({ creatorName: "" }), nhk, url).creatorName).toBe("NHK");
   expect(applyLinkPreview(draft({ creatorName: "野田クリスタル" }), nhk, url).creatorName).toBe("野田クリスタル");
-  expect(applyLinkPreview(draft({ creatorName: "" }), nhk, url).links).toEqual([{ label: "NHK ONE", url, linkType: "reference" }]);
+  expect(applyLinkPreview(draft({ creatorName: "" }), nhk, url).links).toEqual([{ label: "NHK", url, linkType: "reference" }]);
 });
 
 test("link labels: known sites by name, YouTube, otherwise the domain", () => {
   expect(linkLabel(YT)).toBe("YouTube");
   expect(linkLabel("https://youtu.be/ftcDTWIT6ho")).toBe("YouTube");
-  expect(linkLabel("https://txbiz.tv-tokyo.co.jp/wbs/")).toBe("テレ東BIZ");
+  expect(linkLabel("https://txbiz.tv-tokyo.co.jp/wbs/")).toBe("テレ東");
   expect(linkLabel("https://tver.jp/episodes/ept025uufz")).toBe("TVer");
   expect(linkLabel("https://www.example.com/a")).toBe("example.com");
 });

@@ -129,7 +129,10 @@ export function parseTverPreview(episode: unknown, series: unknown): LinkPreview
 
 /** 同期のときに放送情報を自動で入れてよいリンクか。サイトが分かっているもの(NHK ONE・テレ東BIZ)だけ。
  *  知らないサイトは og:title が番組名にならないことが多いので、手で入れてもらう(詳細画面の「リンクから取得」)。 */
-export const canAutoFill = (url: string) => siteOf(url) !== null;
+export const canAutoFill = (url: string) => {
+  const site = siteOf(url);
+  return site !== null && site.autoFill !== false;
+};
 
 /** 取得したページの情報を、保存する放送情報(放送局・番組名・番組タイトル)にする。放送局はリンク(転送前のURL)からも決める。 */
 export function autoFillFields(preview: LinkPreview, url: string) {
