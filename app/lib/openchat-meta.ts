@@ -60,15 +60,17 @@ export function metaFromRow(row: Record<string, unknown> | null | undefined): Me
 }
 
 /** よく出るサイト: リンクの表示名と、そのサイトから分かる放送局。ドメイン(と、必要なら先頭のパス)で判定する。 */
-type Site = { host: string; pathPrefix?: string; name: string; broadcaster: string };
+type Site = { host: string; pathPrefix?: string; name: string; broadcaster: string; autoFill?: false };
 export const SITES: Site[] = [
-  { host: "web.nhk", name: "NHK ONE", broadcaster: "NHK" },
+  { host: "web.nhk", name: "NHK", broadcaster: "NHK" },
   // one.nhk/www.web.nhk/… は、NHK ONE のページへ転送される共有用のURL(ノートにはこの形で貼られる)。
-  { host: "one.nhk", name: "NHK ONE", broadcaster: "NHK" },
-  // テレ東BIZのページはどの番組(/wbs など)でも、リンク名は「テレ東BIZ」。
-  { host: "txbiz.tv-tokyo.co.jp", name: "テレ東BIZ", broadcaster: "テレ東" },
+  { host: "one.nhk", name: "NHK", broadcaster: "NHK" },
+  // テレ東BIZのページはどの番組(/wbs など)でも、リンク名は「テレ東」。
+  { host: "txbiz.tv-tokyo.co.jp", name: "テレ東", broadcaster: "テレ東" },
   // TVer は放送局がエピソードごとに違うので、リンクからは決めない(放送局はページの情報から入る)。
   { host: "tver.jp", pathPrefix: "/episodes", name: "TVer", broadcaster: "" },
+  // 8tsu は表示名をそろえるだけ。番組情報は自動で読み取らない。
+  { host: "8tsu.net", name: "8tsu", broadcaster: "", autoFill: false },
 ];
 
 export function siteOf(url: string): Site | null {
@@ -79,6 +81,17 @@ export function siteOf(url: string): Site | null {
   } catch {
     return null;
   }
+}
+
+/** 以前のサイト名。自動で入って保存されているので、今の名前に読み替える。 */
+const OLD_NAMES = ["NHK ONE", "テレ東BIZ"];
+
+/** 画面に出すリンクの表示名。手で付けた名前はそのまま。名前が空か、ドメインのまま保存されたものはサイト名にする。分からなければ ""。 */
+export function displayLinkLabel(url: string, label: string): string {
+  const name = siteOf(url)?.name ?? "";
+  if (!name) return label;
+  const host = new URL(url).hostname;
+  return !label || OLD_NAMES.includes(label) || label === host || label === host.replace(/^www\./, "") ? name : label;
 }
 
 /** 放送局を、リンクから自動で決める(編集していないときの既定)。最初に分かったサイトの放送局。 */

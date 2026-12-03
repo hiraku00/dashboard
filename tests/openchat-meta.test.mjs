@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_BROADCASTER, MAX_LINKS, inferBroadcaster, metaFromRow, normalizeMeta, safeUrl, siteOf } from "../app/lib/openchat-meta.ts";
+import { MAX_BROADCASTER, MAX_LINKS, displayLinkLabel, inferBroadcaster, metaFromRow, normalizeMeta, safeUrl, siteOf } from "../app/lib/openchat-meta.ts";
 
 describe("safeUrl", () => {
   test("accepts only http(s) URLs", () => {
@@ -35,11 +35,11 @@ describe("metaFromRow", () => {
 
 describe("sites: link names and the broadcaster inferred from a link", () => {
   test("NHK ONE and テレ東BIZ are recognised by host; every テレ東BIZ page (WBS included) is named テレ東BIZ", () => {
-    expect(siteOf("https://www.web.nhk/tv/pl/series-tep-XXXX")).toMatchObject({ name: "NHK ONE", broadcaster: "NHK" });
-    expect(siteOf("https://one.nhk/www.web.nhk/tv/pl/series-tep-XXXX/ep/Y")).toMatchObject({ name: "NHK ONE", broadcaster: "NHK" });   // 共有用の転送URL
-    for (const path of ["/wbs", "/wbs/", "/wbs/feature/post_1", "/wbsx"]) expect(siteOf(`https://txbiz.tv-tokyo.co.jp${path}`)).toMatchObject({ name: "テレ東BIZ", broadcaster: "テレ東" });
-    expect(siteOf("https://txbiz.tv-tokyo.co.jp/other")).toMatchObject({ name: "テレ東BIZ", broadcaster: "テレ東" });  // 同じドメインの別番組も、テレ東BIZとして表示する
-    expect(siteOf("https://txbiz.tv-tokyo.co.jp/")).toMatchObject({ name: "テレ東BIZ", broadcaster: "テレ東" });
+    expect(siteOf("https://www.web.nhk/tv/pl/series-tep-XXXX")).toMatchObject({ name: "NHK", broadcaster: "NHK" });
+    expect(siteOf("https://one.nhk/www.web.nhk/tv/pl/series-tep-XXXX/ep/Y")).toMatchObject({ name: "NHK", broadcaster: "NHK" });   // 共有用の転送URL
+    for (const path of ["/wbs", "/wbs/", "/wbs/feature/post_1", "/wbsx"]) expect(siteOf(`https://txbiz.tv-tokyo.co.jp${path}`)).toMatchObject({ name: "テレ東", broadcaster: "テレ東" });
+    expect(siteOf("https://txbiz.tv-tokyo.co.jp/other")).toMatchObject({ name: "テレ東", broadcaster: "テレ東" });  // 同じドメインの別番組も、テレ東BIZとして表示する
+    expect(siteOf("https://txbiz.tv-tokyo.co.jp/")).toMatchObject({ name: "テレ東", broadcaster: "テレ東" });
     expect(siteOf("https://example.test/")).toBeNull();
     expect(siteOf("not a url")).toBeNull();
   });
@@ -48,5 +48,17 @@ describe("sites: link names and the broadcaster inferred from a link", () => {
     expect(inferBroadcaster(["https://txbiz.tv-tokyo.co.jp/wbs"])).toBe("テレ東");
     expect(inferBroadcaster(["https://example.test/"])).toBe("");
     expect(inferBroadcaster([])).toBe("");
+  });
+});
+
+describe("displayLinkLabel", () => {
+  test("8tsu links show as 8tsu, hand-written names are kept", () => {
+    const url = "https://8tsu.net/special/423405";
+    expect(displayLinkLabel(url, "")).toBe("8tsu");
+    expect(displayLinkLabel(url, "8tsu.net")).toBe("8tsu");
+    expect(displayLinkLabel(url, "後編")).toBe("後編");
+    expect(displayLinkLabel("https://example.test/", "")).toBe("");
+    expect(displayLinkLabel("https://www.web.nhk/x", "NHK ONE")).toBe("NHK");
+    expect(displayLinkLabel("https://txbiz.tv-tokyo.co.jp/wbs", "テレ東BIZ")).toBe("テレ東");
   });
 });

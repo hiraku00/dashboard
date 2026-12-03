@@ -11,6 +11,7 @@ import { useLatestRequest } from "./lib/use-latest-request";
 import { youTubeVideoId } from "./lib/youtube.ts";
 import { todoDate } from "./lib/todo-date";
 import { CountFilter, EmptyState, ListHeading, Pagination } from "./list-ui";
+import { displayLinkLabel } from "./lib/openchat-meta.ts";
 
 export type ContentType = "text" | "audio" | "movie" | "other";
 export type Status = "backlog" | "in_progress" | "completed" | "dropped";
@@ -303,7 +304,7 @@ export function WatchListApp({
               <td className="title-cell"><button type="button" className="title-button" onClick={() => openEdit(item)} title={`${item.title} を編集`}>{item.title}</button><p className="description" title={item.description}>{item.description || " "}</p></td>
               <td className="date-cell"><time dateTime={item.addedOn ?? undefined}>{dateLabel(item.addedOn)}</time>{item.airedAt && <span>放送 <time dateTime={item.airedAt}>{airedLabel(item.airedAt, item.addedOn)}</time></span>}{item.status === "completed" && item.watchedOn && <span>完了 {dateLabel(item.watchedOn)}</span>}</td>
               <td className="status-cell"><select value={item.status} onChange={(event) => updateStatus(item, event.target.value as Status)} aria-label={`${item.title} の状態`}>{(Object.keys(statusLabel) as Status[]).map((key) => <option key={key} value={key}>{statusLabel[key]}</option>)}</select>{item.priority && <span className="priority">優先 {item.priority}</span>}</td>
-              <td className="links-cell">{item.links.length > 0 ? <div className="item-links" aria-label={`${item.title} のリンク`}>{item.links.map((link, index) => <a key={`${link.id ?? link.url}-${index}`} href={link.url} target="_blank" rel="noreferrer">{link.label || `リンク ${index + 1}`} <span aria-hidden="true">↗</span></a>)}</div> : <span className="empty-cell">—</span>}</td>
+              <td className="links-cell">{item.links.length > 0 ? <div className="item-links" aria-label={`${item.title} のリンク`}>{item.links.map((link, index) => <a key={`${link.id ?? link.url}-${index}`} href={link.url} target="_blank" rel="noreferrer">{displayLinkLabel(link.url, link.label) || `リンク ${index + 1}`} <span aria-hidden="true">↗</span></a>)}</div> : <span className="empty-cell">—</span>}</td>
               <td className="texttube-cell is-openchat">{item.openchat?.length ? item.openchat.map((match) => <a key={match.noteId} className="texttube-badge texttube-reflected" href={`/chikirin/${encodeURIComponent(match.noteId)}`} target="_blank" rel="noreferrer" title={`ちきりんオプチャのスレッド「${match.title || "タイトル未設定"}」を開く`}>あり</a>) : <span className="empty-cell">—</span>}</td>
               <td className="texttube-cell">{youtubeLinks.length > 0 ? youtubeLinks.map((link, index) => {
                 const tt = link.textTube!;
