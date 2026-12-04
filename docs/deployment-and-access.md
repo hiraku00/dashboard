@@ -92,6 +92,16 @@ Accessはホスト名ごとの設定なので、Accessに覆われないホス�
 - 全員が403になったときは、`npx wrangler secret delete ACCESS_TEAM_DOMAIN`で無効に戻せます。
 - 静的ファイル（CSS・JS・画像）はWorkerを通らないので対象外で、これまでどおりAccessだけが守ります。
 
+#### iPhone 食事記録アプリのトークン
+
+iPhone アプリ（`~/Practice/meal-log`）は専用の Service Token `meal-log-ios` を使います。Access 側では Service Auth の専用ポリシー「meal-log-ios service token」をアプリに付けています。Worker の secret `ACCESS_APP_CLIENT_IDS` にこのトークンの client id（複数ならカンマ区切り）を入れると、そのトークンは `/api/meals` 以下だけを呼べて、機械専用の API（`/api/meals/pending` など）は403になります。
+
+```bash
+npx wrangler secret put ACCESS_APP_CLIENT_IDS
+```
+
+secret が無いと、このトークンは collector 用のトークンと同じ範囲を呼べます。`ACCESS_TEAM_DOMAIN`・`ACCESS_AUD` が無いと、パスの制限は働きません。端末を失くしたときは Zero Trust でトークンを失効させます。
+
 #### ちきりんオプチャの同期API
 
 `collector/line_openchat` は同じService Token（Keychain `manage-asset:portal-sync`）で `POST /api/openchat/sync` と `GET /api/openchat/ledger` を呼びます。Access Applicationの保護対象は `dashboard.hiraku00.workers.dev` のホスト全体（パス指定なし）で、Service Authポリシー「manage-asset portal sync」がアプリ全体に付いているため、`/api/openchat/*` にも追加の設定は不要です（2026-09-24にダッシュボードで確認）。今後、保護対象をパス単位に絞る場合は、`/api/openchat/*` を `/api/manage-asset/sync` と同じService Authの対象に含めてください。

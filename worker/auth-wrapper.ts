@@ -13,7 +13,7 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore -- module appears only after `npm run build`
 import app from "../dist/server/index.js";
-import { applySecurityHeaders } from "../app/lib/request-guard";
+import { applyApiVersionHeader, applySecurityHeaders } from "../app/lib/request-guard";
 
 // wrangler.jsonc's `main` points here, not at worker/index.ts. worker/index.ts
 // is the SOURCE that vite/vinext bundles (it imports the virtual module
@@ -28,6 +28,7 @@ const worker = {
     // 全レスポンスにセキュリティヘッダーを付ける（Access の 403 も、API も、HTML も）。
     const headers = new Headers(response.headers);
     applySecurityHeaders(headers);
+    applyApiVersionHeader(request.url, headers);
     if (request.headers.get("accept")?.includes("text/html")) headers.set("cache-control", "no-store, max-age=0, must-revalidate");
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   },

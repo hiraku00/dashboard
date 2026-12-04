@@ -68,3 +68,12 @@ export function applySecurityHeaders(headers: Headers): void {
     if (!headers.has(name)) headers.set(name, value);
   }
 }
+
+/** 食事の API の版。iPhone アプリが、自分の対応版より新しければ更新が要ると表示する。
+ *  アプリが読めなくなる形の変更をするときだけ上げる。 */
+export const MEAL_API_VERSION = "1";
+
+export function applyApiVersionHeader(url: string, headers: Headers): void {
+  const { pathname } = new URL(url);
+  if (pathname === "/api/meals" || pathname.startsWith("/api/meals/")) headers.set("x-meal-api", MEAL_API_VERSION);
+}
