@@ -5,7 +5,9 @@ import {
   guardRequest,
   isAccessConfigured,
   readAssertion,
+  readAppClientIds,
   readConfig,
+  requireServiceToken,
   verifyAccessJwt,
 } from "../app/lib/access.ts";
 
@@ -177,4 +179,37 @@ test("caches the JWKS instead of fetching it per request", async () => {
   await verifyAccessJwt(token, config);
   await verifyAccessJwt(token, config);
   expect(jwksRequests - before <= 1, `expected at most one JWKS fetch, saw ${jwksRequests - before}`).toBeTruthy();
+});
+
+const APP_ID = "app-client-id.access";
+const OTHER_ID = "collector-client-id.access";
+const appEnv = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ACCESS_APP_CLIENT_IDS: ` ${APP_ID} , ` };
+
+async function serviceRequest(path, clientId) {
+  const token = await makeJwt(validPayload({ email: undefined, sub: "", common_name: clientId }));
+  return new Request(`https://x${path}`, { headers: { "cf-access-jwt-assertion": token } });
+}
+
+test("readAppClientIds splits and trims, and is empty without the secret", () => {
+  expect(readAppClientIds({})).toEqual([]);
+  expect(readAppClientIds({ ACCESS_APP_CLIENT_IDS: " a , b,," })).toEqual(["a", "b"]);
+});
+
+test("the app token reaches only the meal API", async () => {
+  for (const path of ["/api/meals", "/api/meals?date=2026-12-04", "/api/meals/abc", "/api/meals/photos/abc"]) {
+    expect(await guardRequest(await serviceRequest(path, APP_ID), appEnv), path).toBe(null);
+  }
+  for (const path of ["/", "/meals", "/api/todos", "/api/mealsx", "/api/meals/../todos", "/api/meals/%2e%2e/todos", "/api/meals/..%2Ftodos", "/_vinext/image"]) {
+    expect((await guardRequest(await serviceRequest(path, APP_ID), appEnv))?.status, path).toBe(403);
+  }
+});
+
+test("other callers, and every caller without the secret, are not restricted by path", async () => {
+  expect(await guardRequest(await serviceRequest("/api/todos", OTHER_ID), appEnv)).toBe(null);
+  expect(await guardRequest(await serviceRequest("/api/todos", APP_ID), { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD })).toBe(null);
+});
+
+test("requireServiceToken refuses the app token but not another service token", async () => {
+  expect((await requireServiceToken(await serviceRequest("/api/meals/pending", APP_ID), appEnv))?.status).toBe(403);
+  expect(await requireServiceToken(await serviceRequest("/api/meals/pending", OTHER_ID), appEnv)).toBe(null);
 });

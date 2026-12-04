@@ -42,6 +42,25 @@ export function isAccessConfigured(env: Record<string, unknown>) {
   return readConfig(env) !== null;
 }
 
+/** iPhone アプリ(~/Practice/meal-log)の Service Token の client id。Worker の secret
+ *  ACCESS_APP_CLIENT_IDS にカンマ区切りで入れる。入れたトークンは食事の API(/api/meals)だけを呼べて、
+ *  機械専用の API は呼べない。secret が無ければ、他の Service Token と同じ扱いになる。 */
+export function readAppClientIds(env: Record<string, unknown>): string[] {
+  const value = typeof env.ACCESS_APP_CLIENT_IDS === "string" ? env.ACCESS_APP_CLIENT_IDS : "";
+  return value.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
+function isAppToken(identity: AccessIdentity, env: Record<string, unknown>) {
+  return !!identity.commonName && readAppClientIds(env).includes(identity.commonName);
+}
+
+/** アプリ用トークンが呼べるパス。区切りやドットを符号化したパスは、ルーターの解釈が読めないので断る。 */
+function isAppPath(url: string) {
+  const { pathname } = new URL(url);
+  if (/%(2f|5c|2e)/i.test(pathname)) return false;
+  return pathname === "/api/meals" || pathname.startsWith("/api/meals/");
+}
+
 export function readAssertion(request: Request) {
   const header = request.headers.get(HEADER);
   if (header) return header.trim();
@@ -168,7 +187,9 @@ export async function guardRequest(
     // edge check is absent.
     return new Response("Access verification unavailable", { status: 503 });
   }
-  return identity ? null : deny();
+  if (!identity) return deny();
+  if (isAppToken(identity, env) && !isAppPath(request.url)) return deny();
+  return null;
 }
 
 function deny() {
@@ -177,8 +198,9 @@ function deny() {
 
 /** For routes only a machine should call (the daily-report ingest): allows a
  *  Cloudflare Access service token and refuses a person signed in through the
- *  browser, even though Access lets both reach the app. Returns null to allow,
- *  or the Response to return instead.
+ *  browser, even though Access lets both reach the app. The iPhone app's token
+ *  (readAppClientIds) is refused too. Returns null to allow, or the Response
+ *  to return instead.
  *
  *  Access attaches its assertion to every request it lets through, a service
  *  token's included; a service token's carries `common_name` (the client ID)
@@ -210,7 +232,7 @@ export async function requireServiceToken(
         }
       : null;
   }
-  return identity?.commonName && !identity.email ? null : serviceOnly();
+  return identity?.commonName && !identity.email && !isAppToken(identity, env) ? null : serviceOnly();
 }
 
 function serviceOnly() {

@@ -50,3 +50,8 @@ test("a response that is not an HTML page keeps the nonce-less policy", async ()
   const response = await SELF.fetch(`${BASE}/api/items`, { headers: { accept: "application/json" } });
   expect(response.headers.get("content-security-policy")).toContain("script-src 'self' 'unsafe-inline'");
 });
+
+test("only the meal API carries its version header", async () => {
+  expect((await SELF.fetch(`${BASE}/api/meals`)).headers.get("x-meal-api")).toBe("1");
+  expect((await SELF.fetch(`${BASE}/api/items`)).headers.get("x-meal-api")).toBe(null);
+});
