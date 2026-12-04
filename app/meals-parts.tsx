@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { TakenAtSource } from "./lib/exif";
 import { MEAL_TYPE_LABEL, type MealType, type PlaceKind } from "./lib/meal-input";
 import type { RecentPlace } from "./lib/meal-model";
@@ -72,13 +72,14 @@ export function PlaceFields({ value, onChange, recent, disabled, idPrefix }: { v
   const [linkText, setLinkText] = useState(value.url);
   const [reading, setReading] = useState(false);
   const [linkNote, setLinkNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  // 店名を手で入れたあとは、リンクから読んだ名前で上書きしない
-  const nameTyped = useRef(Boolean(value.name));
+  // 新しいリンクを貼ったら、読めた店名に入れ替える。前の名前は戻せるように覚えておく
+  const [previousName, setPreviousName] = useState<string | null>(null);
 
   async function readLink(text: string) {
     const trimmed = text.trim();
     setLinkText(trimmed);
     setLinkNote(null);
+    setPreviousName(null);
     if (!trimmed) {
       onChange({ ...value, url: "", lat: null, lng: null });
       return;
@@ -92,7 +93,8 @@ export function PlaceFields({ value, onChange, recent, disabled, idPrefix }: { v
       }
       const result = await response.json() as LinkResult;
       setLinkText(result.url);
-      const name = !nameTyped.current && result.name ? result.name : value.name;
+      const name = result.name || value.name;
+      if (value.name && name !== value.name) setPreviousName(value.name);
       onChange({ ...value, url: result.url, name, lat: result.lat, lng: result.lng });
       setLinkNote(result.name
         ? { kind: "ok", text: `「${result.name}」${result.lat !== null ? "と位置" : ""}を読み取りました` }
@@ -114,7 +116,7 @@ export function PlaceFields({ value, onChange, recent, disabled, idPrefix }: { v
   }
 
   function pickRecent(place: RecentPlace) {
-    nameTyped.current = true;
+    setPreviousName(null);
     setLinkText(place.url);
     setLinkNote(null);
     onChange({ ...value, kind: "out", name: place.name, url: place.url, lat: null, lng: null });
@@ -147,8 +149,9 @@ export function PlaceFields({ value, onChange, recent, disabled, idPrefix }: { v
           {linkNote ? <p className={linkNote.kind === "error" ? "ml-link-note is-error" : "ml-link-note"} role={linkNote.kind === "error" ? "alert" : "status"}>{linkNote.text}</p> : null}
           <label className="ml-field">お店の名前
             <input type="text" value={value.name} maxLength={100} placeholder="例: ร้านป้า、セブンイレブン" disabled={disabled}
-              onChange={(event) => { nameTyped.current = event.target.value.length > 0; onChange({ ...value, name: event.target.value }); }} />
+              onChange={(event) => { setPreviousName(null); onChange({ ...value, name: event.target.value }); }} />
           </label>
+          {previousName ? <button type="button" className="ml-toggle" disabled={disabled} onClick={() => { onChange({ ...value, name: previousName }); setPreviousName(null); }}>元の名前「{previousName}」に戻す</button> : null}
         </div>
       ) : null}
     </div>
