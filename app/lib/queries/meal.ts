@@ -161,7 +161,32 @@ export async function historyItems(today: string, mealType: string, term: string
         AND (?3 = '' OR m.meal_type = ?3) AND (?4 = '' OR i.name LIKE ?5 ESCAPE '\\')
       ORDER BY m.eaten_at DESC LIMIT ${HISTORY_ROW_LIMIT}`).bind(since, today, mealType, term, pattern).all<MealRow>()).results ?? [];
   const items = groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at) })));
-  return withParts ? withIngredientParts(items, new Map(rows.map((row) => [String(row.id), row]))) : items;
+  const pictured = await withPictures(items);
+  return withParts ? withIngredientParts(pictured, new Map(rows.map((row) => [String(row.id), row]))) : pictured;
+}
+
+/** 品目の名前ごとの画像を付ける。名前の索引で引くので、読むのは候補の名前の行だけ */
+async function withPictures(items: HistoryItem[]): Promise<HistoryItem[]> {
+  if (!items.length) return items;
+  const names = items.map((item) => item.name);
+  const marks = names.map(() => "?").join(",");
+  const [own, first] = await env.DB.batch([
+    env.DB.prepare(`SELECT name, id FROM meal_item_images WHERE name IN (${marks})`).bind(...names),
+    env.DB.prepare(`SELECT name, photo_id FROM (
+        SELECT i.name AS name, p.id AS photo_id, ROW_NUMBER() OVER (PARTITION BY i.name
+          ORDER BY (SELECT COUNT(*) FROM meal_items x WHERE x.meal_id = m.id) > 1, m.eaten_at, p.position) AS n
+        FROM meal_items i JOIN meals m ON m.id = i.meal_id JOIN meal_photos p ON p.meal_id = m.id
+        WHERE i.name IN (${marks}) AND m.deleted_at IS NULL
+      ) WHERE n = 1`).bind(...names),
+  ]);
+  const images = new Map(((own.results ?? []) as MealRow[]).map((row) => [String(row.name), String(row.id)]));
+  const photos = new Map(((first.results ?? []) as MealRow[]).map((row) => [String(row.name), String(row.photo_id)]));
+  return items.map((item) => {
+    const imageId = images.get(item.name);
+    if (imageId) return { ...item, imageId };
+    const photoId = photos.get(item.name);
+    return photoId ? { ...item, photoId } : item;
+  });
 }
 
 /** 期間(最大92日)の日ごとの集計と、期間の体重。品目は読まず、meals.totals だけを読む */

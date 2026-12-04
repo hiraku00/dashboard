@@ -37,6 +37,8 @@
 | `POST /api/meals/:id`                     | `{ action: "copy", eatenAt, mealType }`で、確定済みの食事を別の時刻・食事の種類に複製する（品目・場所を写す。写真・メモは写さない。確定前は409）。 |
 | `POST /api/meals/:id`                     | `{ action: "keep_photo", photoId }`で写真を1枚だけ残す（ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は409）。 |
 | `DELETE /api/meals/:id`                   | 食事を消す（論理削除。写真は残る）。 |
+| `POST /api/meals/:id/photos`・`DELETE /api/meals/:id/photos?photoId=` | 記録した食事の写真を足す・差し替える(multipart `photo`、`replacePhotoId`任意)・消す。解析待ち・解析中は409、4枚まで。消した写真は戻せない。 |
+| `PUT /api/meals/item-images`・`GET /api/meals/item-images/:id` | 品目の名前ごとの代表の画像(multipart `name`・`photo`)。過去の食事の写真は変えない。`GET /api/meals/history`は`imageId`(差し替えた画像)か`photoId`(最初に写真付きで記録した食事の写真)を付ける。 |
 | `GET /api/meals/photos/:id`               | 食事の写真（R2は公開せず、この経路でだけ配る）。 |
 | `POST /api/meals/place-link`              | `{ text }`（地図リンクか、リンクを含む共有の文）から `{ url, name, lat, lng, resolved }`。Google マップの短縮リンクは、Google マップのホストの中だけ転送をたどって店名と位置を読む。他のサイトのリンクは取りに行かない。保存はしない。 |
 | `POST /api/meals/menus`・`PUT`/`DELETE /api/meals/menus/:id` | マイメニュー（よく食べる食事の定番セット）の作成・入れ替え・削除。詳しくは [meal-my-menu.md](meal-my-menu.md)。 |

@@ -83,7 +83,11 @@ export type HistoryRow = { id: string; name: string; grams: number; per100: Nutr
 /** 過去の品目(同じ名前でまとめたもの)。量と栄養(100gあたり)は、最後に記録したもの。itemId は、その最後の品目 */
 export type HistoryItem = { itemId: string; name: string; grams: number; per100: Nutrients; count: number; lastAt: string;
   /** 食材に分けたもの(マイメニューに足すとき)。分けられない品目は空。?parts=1 のときだけ付く */
-  parts?: MenuItemView[] };
+  parts?: MenuItemView[];
+  /** 本人が差し替えた代表の画像(/api/meals/item-images/:id) */
+  imageId?: string;
+  /** 差し替えが無いとき: この品目を最初に写真付きで記録した食事の写真(/api/meals/photos/:id)。1品だけの食事を優先 */
+  photoId?: string };
 export const HISTORY_LIMIT = 30;
 
 /** 過去の品目(新しい順)を、同じ名前でまとめる。量とカロリーは最後に記録したもの。回数の多い順(同じなら新しい順) */
