@@ -14,6 +14,10 @@ import { POST as customFoodPost } from "@/app/api/meals/custom-foods/route";
 import { PUT as customFoodPut } from "@/app/api/meals/custom-foods/[code]/route";
 import { GET as statusGet } from "@/app/api/meals/status/route";
 import { GET as exportGet } from "@/app/api/meals/foods/export/route";
+import { DELETE as photoDelete, POST as photoPost } from "@/app/api/meals/[id]/photos/route";
+import { PUT as itemImagePut } from "@/app/api/meals/item-images/route";
+import { GET as itemImageGet } from "@/app/api/meals/item-images/[id]/route";
+import { GET as historyGet } from "@/app/api/meals/history/route";
 import { emptyNutrients } from "@/app/lib/meal-nutrients";
 
 // 食事記録のAPI: 写真つきで記録 → Mac が取りに来る(Service Token だけ) → 解析結果を戻す → 画面で直して確定、の流れと、
@@ -513,5 +517,58 @@ describe("for the iPhone app", () => {
     const body = (await next.json()) as Json;
     expect(body.version).not.toBe(first.version);
     expect(body.foods.find((food: Json) => food.code === "99999")).toMatchObject({ name: "テスト食品", source: "mext", per100: { kcal: 42 } });
+  });
+});
+
+describe("photos of a recorded meal and pictures of history items", () => {
+  const upload = (fields: Record<string, string>, method = "POST") => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    form.set("photo", new File([JPEG.buffer.slice(0) as ArrayBuffer], "p.jpg", { type: "image/jpeg" }));
+    return new Request("http://x/api", { method, headers: BROWSER, body: form });
+  };
+  const photoIds = async (mealId: string) => ((await env.DB.prepare("SELECT id FROM meal_photos WHERE meal_id = ? ORDER BY position").bind(mealId).all<{ id: string }>()).results ?? []).map((row) => row.id);
+
+  test("a pending meal is refused; afterwards a photo can be replaced, added up to four, and removed", async () => {
+    const { body } = await record();
+    expect((await photoPost(upload({}), context(body.id))).status).toBe(409);
+    await env.DB.prepare("UPDATE meals SET status = 'confirmed' WHERE id = ?").bind(body.id).run();
+    const [first] = await photoIds(body.id);
+    const replaced = (await (await photoPost(upload({ replacePhotoId: first }), context(body.id))).json()) as Json;
+    expect(await photoIds(body.id)).toEqual([replaced.photoId]);
+    expect((await photoGet(new Request("http://x"), context(first))).status).toBe(404);
+    for (let count = 0; count < 3; count += 1) expect((await photoPost(upload({}), context(body.id))).status).toBe(201);
+    expect((await photoPost(upload({}), context(body.id))).status).toBe(409);
+    const removed = await photoDelete(new Request(`http://x/api?photoId=${replaced.photoId}`, { method: "DELETE" }), context(body.id));
+    expect(removed.status).toBe(200);
+    expect(await photoIds(body.id)).toHaveLength(3);
+    expect((await photoPost(upload({ replacePhotoId: first }), context(body.id))).status).toBe(404);
+  });
+
+  test("history shows the first photo of an item, and a chosen picture replaces it without touching the meal", async () => {
+    const name = "テスト用のコーヒー";
+    const item = { ...GAPAO, name };
+    const eaten = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    const later = new Date(Date.now() - 86_400_000).toISOString();
+    const save = async (eatenAt: string) => {
+      const { body } = await record({ eatenAt });
+      await env.DB.prepare("UPDATE meals SET status = 'ready' WHERE id = ?").bind(body.id).run();
+      expect((await mealPut(json("PUT", { items: [item], confirm: true }), context(body.id))).status).toBe(200);
+      return body.id as string;
+    };
+    const firstMeal = await save(eaten);
+    await save(later);
+    const history = async () => ((await (await historyGet(new Request(`http://x/api/meals/history?q=${encodeURIComponent(name)}`))).json()) as Json).items[0];
+    const [photo] = await photoIds(firstMeal);
+    expect((await history()).photoId).toBe(photo);
+
+    const saved = (await (await itemImagePut(upload({ name }, "PUT"))).json()) as Json;
+    expect((await history()).imageId).toBe(saved.imageId);
+    expect((await history()).photoId).toBeUndefined();
+    expect((await itemImageGet(new Request("http://x"), context(saved.imageId))).status).toBe(200);
+    const again = (await (await itemImagePut(upload({ name }, "PUT"))).json()) as Json;
+    expect((await itemImageGet(new Request("http://x"), context(saved.imageId))).status).toBe(404);
+    expect(again.imageId).not.toBe(saved.imageId);
+    expect(await photoIds(firstMeal)).toEqual([photo]);
   });
 });

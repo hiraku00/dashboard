@@ -3,7 +3,7 @@
 
 import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
-import { EMPTY_DETAIL, type AnalysisNotes, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput, type PickedInput } from "./meal-input.ts";
+import { EMPTY_DETAIL, MAX_PHOTOS, type AnalysisNotes, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput, type PickedInput } from "./meal-input.ts";
 import { EXTRA_NUTRIENT_KEYS, NUTRIENT_KEYS, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
@@ -229,6 +229,60 @@ export async function keepOnlyPhoto(mealId: string, photoId: string): Promise<"o
   ]);
   if (env.FILES) await env.FILES.delete(others.map((photo) => photo.r2_key));
   return "ok";
+}
+
+/** 写真を足すか、差し替える。新しい写真を置いてから、行を入れ替え、古い写真を消す */
+export async function putMealPhoto(mealId: string, bytes: ArrayBuffer, replaceId: string | null): Promise<{ photoId: string } | "notfound" | "busy" | "full"> {
+  const meal = await env.DB.prepare("SELECT status, eaten_at FROM meals WHERE id = ? AND deleted_at IS NULL").bind(mealId).first<{ status: string; eaten_at: string }>();
+  if (!meal) return "notfound";
+  if (meal.status === "pending" || meal.status === "analyzing") return "busy";
+  const photos = (await env.DB.prepare("SELECT id, position, r2_key FROM meal_photos WHERE meal_id = ? ORDER BY position").bind(mealId).all<{ id: string; position: number; r2_key: string }>()).results ?? [];
+  const old = replaceId ? photos.find((photo) => photo.id === replaceId) : undefined;
+  if (replaceId && !old) return "notfound";
+  if (!old && photos.length >= MAX_PHOTOS) return "full";
+  const photoId = crypto.randomUUID();
+  const key = `meals/${String(meal.eaten_at).slice(0, 4)}/${mealId}/${photoId}.jpg`;
+  await putPortalObject({ key, body: bytes, category: "meal-photo", contentType: "image/jpeg" });
+  const position = old ? old.position : (photos.at(-1)?.position ?? -1) + 1;
+  await env.DB.batch([
+    ...(old ? [env.DB.prepare("DELETE FROM meal_photos WHERE id = ? AND meal_id = ?").bind(old.id, mealId)] : []),
+    env.DB.prepare("INSERT INTO meal_photos (id,meal_id,position,r2_key,content_type,bytes,taken_at) VALUES (?,?,?,?,'image/jpeg',?,NULL)").bind(photoId, mealId, position, key, bytes.byteLength),
+    env.DB.prepare("UPDATE meals SET updated_at = ? WHERE id = ?").bind(new Date().toISOString(), mealId),
+  ]);
+  if (old) await discardObjects([old.r2_key]);
+  return { photoId };
+}
+
+export async function removeMealPhoto(mealId: string, photoId: string): Promise<"ok" | "notfound" | "busy"> {
+  const meal = await env.DB.prepare("SELECT status FROM meals WHERE id = ? AND deleted_at IS NULL").bind(mealId).first<{ status: string }>();
+  if (!meal) return "notfound";
+  if (meal.status === "pending" || meal.status === "analyzing") return "busy";
+  const photo = await env.DB.prepare("SELECT r2_key FROM meal_photos WHERE id = ? AND meal_id = ?").bind(photoId, mealId).first<{ r2_key: string }>();
+  if (!photo) return "notfound";
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM meal_photos WHERE id = ? AND meal_id = ?").bind(photoId, mealId),
+    env.DB.prepare("UPDATE meals SET updated_at = ? WHERE id = ?").bind(new Date().toISOString(), mealId),
+  ]);
+  await discardObjects([photo.r2_key]);
+  return "ok";
+}
+
+/** 品目の代表の画像を差し替える(前の画像は消す) */
+export async function putItemImage(name: string, bytes: ArrayBuffer): Promise<string> {
+  const id = crypto.randomUUID();
+  const key = `meals/item-images/${id}.jpg`;
+  await putPortalObject({ key, body: bytes, category: "meal-photo", contentType: "image/jpeg" });
+  const old = await env.DB.prepare("SELECT r2_key FROM meal_item_images WHERE name = ?").bind(name).first<{ r2_key: string }>();
+  await env.DB.prepare(`INSERT INTO meal_item_images (name,id,r2_key,bytes,updated_at) VALUES (?,?,?,?,?)
+    ON CONFLICT(name) DO UPDATE SET id=excluded.id, r2_key=excluded.r2_key, bytes=excluded.bytes, updated_at=excluded.updated_at`)
+    .bind(name, id, key, bytes.byteLength, new Date().toISOString()).run();
+  if (old) await discardObjects([old.r2_key]);
+  return id;
+}
+
+export async function itemImageKey(id: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT r2_key FROM meal_item_images WHERE id = ?").bind(id).first<{ r2_key: string }>();
+  return row?.r2_key ?? null;
 }
 
 /** 編集の前に、いまの食事の値(時刻・食事の種類・場所・メモ)を読む。部分的な更新を、いまの値に重ねるため */
