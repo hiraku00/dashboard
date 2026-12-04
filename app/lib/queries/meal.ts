@@ -186,3 +186,16 @@ export async function statsRange(from: string, to: string): Promise<{ days: DayS
   }
   return { days, body, targets };
 }
+
+/** 成分表の版。書き換えるたびに上がる1行を読むだけ(食品の件数は数えない) */
+export async function foodsVersion(): Promise<string> {
+  await ensureSchema({ seed: false });
+  const row = await env.DB.prepare("SELECT revision FROM meal_food_revision WHERE id = 1").first<{ revision: number }>();
+  return `1-${row?.revision ?? 0}`;
+}
+
+/** 成分表の全件(自分の食品を含む)。iPhone アプリが手元に持って、端末の中で検索する */
+export async function allFoods(): Promise<{ code: string; name: string; source: "mext" | "custom"; per100: Nutrients }[]> {
+  const rows = (await env.DB.prepare(`SELECT food_code, name, source, ${NUTRIENT_COLUMNS} FROM food_composition`).all<MealRow>()).results ?? [];
+  return rows.map((row) => ({ code: String(row.food_code), name: String(row.name), source: row.source === "custom" ? "custom" : "mext", per100: readNutrients(row) ?? emptyNutrients() }));
+}

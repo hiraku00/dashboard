@@ -31,7 +31,7 @@
 | `GET /api/text-tube/imports/attention`    | 対応が必要な登録（`failed`、または10分以上進んでいない`stuck`）の一覧。Watch List上部の帯が使う。                                                              |
 | `POST /api/text-tube/imports/:id/dismiss` | 上記の帯から1件を閉じる。                                                                                                                                   |
 | `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は23項目（`app/lib/meal-nutrients.ts`。リン・亜鉛・葉酸・コレステロールは後から足した項目）。`target`（その日に効く目標）と`body`（その日と直近の体重）も返す。 |
-| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`、履歴・検索からは`pickedItems`（`{kind:"food",foodCode,label,grams}`か`{kind:"past",itemId,grams}`。栄養値はサーバーが読み直す）を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 |
+| `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`、履歴・検索からは`pickedItems`（`{kind:"food",foodCode,label,grams}`か`{kind:"past",itemId,grams}`。栄養値はサーバーが読み直す）を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 `clientRequestId`（UUID、任意）が同じ食事があれば、保存せず200 `{ id, day, status, duplicate: true }`（再送用）。 |
 | `PUT /api/meals/:id`                      | 品目をまるごと入れ替え（`confirm: true`で確定）。栄養の値と合計は、サーバーが`per100 × grams`で計算し直す。解析中の食事は409。 |
 | `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |
 | `POST /api/meals/:id`                     | `{ action: "copy", eatenAt, mealType }`で、確定済みの食事を別の時刻・食事の種類に複製する（品目・場所を写す。写真・メモは写さない。確定前は409）。 |
@@ -47,6 +47,8 @@
 | `PUT /api/meals/body`・`DELETE /api/meals/body?day=` | その日の体重（と体脂肪率）を記録・削除（1日1件）。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
 | `/api/meals` 以下の全応答                 | ヘッダー `X-Meal-Api: 1`（iPhone アプリが版の違いを知るため）。 |
+| `GET /api/meals/status?ids=`              | 食事の状態だけを `{ meals: [{ id, status, updatedAt }] }` で返す（最大20件。消した食事は含まない）。 |
+| `GET /api/meals/foods/export?version=`    | 成分表の全件（自分の食品を含む）を `{ version, foods: [{ code, name, source, per100 }] }` で返す。手元の版と同じなら304。 |
 | `GET /api/meals/pending`                  | **Service Tokenのみ**。Macの解析が、解析待ちの食事を取る（取った食事は解析中になり、30分戻らなければ解析待ちに戻る）。 |
 | `POST /api/meals/:id/analysis`            | **Service Tokenのみ**。Macの解析結果（`status: "ready"`と品目、または`"failed"`と理由）。画面で直した・確定した食事は409で上書きしない。 |
 | `POST /api/meals/foods`                   | **Service Tokenのみ**。成分表の取り込み（1リクエスト40件まで。同じ`foodCode`は上書き）。 |

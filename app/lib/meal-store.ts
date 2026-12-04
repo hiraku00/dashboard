@@ -14,7 +14,14 @@ type PhotoUpload = { bytes: ArrayBuffer; takenAt: string | null };
 /** マイメニューからの記録: 食材ごとの品目(成分表の値から計算済み)。解析を通さず、確定で保存する */
 export type MenuMeal = { items: MealItemInput[]; menuId: string | null };
 
-export async function createMeal(fields: MealFields, photos: PhotoUpload[], menuMeal?: MenuMeal): Promise<{ id: string }> {
+export type SentMeal = { id: string; day: string; status: string };
+
+/** 同じ clientRequestId で保存した食事(消したものも含む。消した後の再送で、また作らないため) */
+export async function mealByClientRequest(clientRequestId: string): Promise<SentMeal | null> {
+  return env.DB.prepare("SELECT id, day, status FROM meals WHERE client_request_id = ?").bind(clientRequestId).first<SentMeal>();
+}
+
+export async function createMeal(fields: MealFields, photos: PhotoUpload[], menuMeal?: MenuMeal, clientRequestId: string | null = null): Promise<{ id: string; duplicate?: SentMeal }> {
   const id = crypto.randomUUID();
   const year = fields.eatenAt.slice(0, 4);
   const now = new Date().toISOString();
@@ -29,18 +36,43 @@ export async function createMeal(fields: MealFields, photos: PhotoUpload[], menu
   }
   const built = menuMeal ? itemStatements(id, menuMeal.items) : null;
   const statements = [
-    env.DB.prepare(`INSERT INTO meals (id,eaten_at,day,meal_type,place_kind,place_name,place_url,place_lat,place_lng,status,error,note,totals,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,'',?,?,?,?)`)
+    env.DB.prepare(`INSERT INTO meals (id,eaten_at,day,meal_type,place_kind,place_name,place_url,place_lat,place_lng,status,error,note,totals,created_at,updated_at,client_request_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,'',?,?,?,?,?)`)
       .bind(id, fields.eatenAt, fields.day, fields.mealType, fields.placeKind, fields.placeName, fields.placeUrl, fields.placeLat, fields.placeLng,
-        built ? "confirmed" : "pending", fields.note, JSON.stringify(built ? built.totals : {}), now, now),
+        built ? "confirmed" : "pending", fields.note, JSON.stringify(built ? built.totals : {}), now, now, clientRequestId),
     ...(built ? built.statements : []),
     ...(menuMeal?.menuId ? [env.DB.prepare("UPDATE my_menus SET use_count = use_count + 1, last_used_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, menuMeal.menuId)] : []),
     ...stored.map((photo, position) => env.DB.prepare("INSERT INTO meal_photos (id,meal_id,position,r2_key,content_type,bytes,taken_at) VALUES (?,?,?,?,'image/jpeg',?,?)")
       .bind(photo.id, id, position, photo.key, photo.bytes, photo.takenAt)),
   ];
-  await env.DB.batch(statements);
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    // 同じ clientRequestId が同時に2つ届くと、一意制約で後の方が失敗する。置いた写真を消して、先の食事を返す
+    const duplicate = clientRequestId ? await mealByClientRequest(clientRequestId) : null;
+    if (!duplicate) throw error;
+    await discardObjects(stored.map((photo) => photo.key));
+    return { id: duplicate.id, duplicate };
+  }
   return { id };
 }
+
+/** R2 のオブジェクトと、その容量の記録を消す */
+async function discardObjects(keys: string[]) {
+  if (!keys.length) return;
+  const now = new Date().toISOString();
+  await env.DB.batch(keys.map((key) => env.DB.prepare("UPDATE storage_objects SET deleted_at = ? WHERE object_key = ? AND deleted_at IS NULL").bind(now, key)));
+  if (env.FILES) await env.FILES.delete(keys);
+}
+
+/** 状態だけを読む(解析が終わったかを、アプリが軽く確かめる)。消した食事は返さない */
+export async function mealStatuses(ids: string[]): Promise<{ id: string; status: string; updatedAt: string }[]> {
+  const rows = (await env.DB.prepare(`SELECT id, status, updated_at FROM meals WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL`)
+    .bind(...ids).all<{ id: string; status: string; updated_at: string }>()).results ?? [];
+  return rows.map((row) => ({ id: row.id, status: row.status, updatedAt: row.updated_at }));
+}
+
+const BUMP_FOOD_REVISION = "INSERT INTO meal_food_revision (id, revision) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET revision = revision + 1";
 
 export type PendingMeal = {
   id: string;
@@ -214,7 +246,10 @@ const FOOD_COLUMNS = NUTRIENT_KEYS;
 export async function importFoods(foods: FoodInput[]): Promise<number> {
   const columns = ["food_code", "name", ...FOOD_COLUMNS];
   const sql = `INSERT OR REPLACE INTO food_composition (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`;
-  await env.DB.batch(foods.map((food) => env.DB.prepare(sql).bind(food.foodCode, food.name, ...FOOD_COLUMNS.map((key) => food.values[key]))));
+  await env.DB.batch([
+    ...foods.map((food) => env.DB.prepare(sql).bind(food.foodCode, food.name, ...FOOD_COLUMNS.map((key) => food.values[key]))),
+    env.DB.prepare(BUMP_FOOD_REVISION),
+  ]);
   return foods.length;
 }
 
@@ -281,8 +316,11 @@ const FOOD_KEYS = NUTRIENT_KEYS;
 export async function createCustomFood(food: CustomFoodInput): Promise<string> {
   const code = `C${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
   const columns = ["food_code", "name", ...FOOD_KEYS, "source", "note"];
-  await env.DB.prepare(`INSERT INTO food_composition (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`)
-    .bind(code, food.name, ...FOOD_KEYS.map((key) => food.per100[key]), "custom", food.note).run();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO food_composition (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`)
+      .bind(code, food.name, ...FOOD_KEYS.map((key) => food.per100[key]), "custom", food.note),
+    env.DB.prepare(BUMP_FOOD_REVISION),
+  ]);
   return code;
 }
 
@@ -291,6 +329,7 @@ export async function updateCustomFood(code: string, food: CustomFoodInput): Pro
   const sets = ["name = ?", ...FOOD_KEYS.map((key) => `${key} = ?`), "note = ?"];
   const result = await env.DB.prepare(`UPDATE food_composition SET ${sets.join(", ")} WHERE food_code = ? AND source = 'custom'`)
     .bind(food.name, ...FOOD_KEYS.map((key) => food.per100[key]), food.note, code).run();
+  if (result.meta.changes) await env.DB.prepare(BUMP_FOOD_REVISION).run();
   return Boolean(result.meta.changes);
 }
 
