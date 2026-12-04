@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -436,7 +436,7 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', analysis_notes TEXT NOT NULL DEFAULT '{}', place_lat REAL, place_lng REAL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','analyzing','ready','failed','confirmed')),
       error TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', totals TEXT NOT NULL DEFAULT '{}', claimed_at TEXT,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, client_request_id TEXT
     )`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS meals_day_idx ON meals(day, eaten_at)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS meals_status_idx ON meals(status, eaten_at)"),
@@ -489,6 +489,12 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   for (const column of ["phosphorus", "zinc", "folate", "cholesterol"]) {
     await env.DB.prepare(`ALTER TABLE food_composition ADD COLUMN ${column} REAL NOT NULL DEFAULT 0`).run().catch(() => {});
   }
+  // Schema version 35: iPhone アプリの再送で二重に記録しないためのキーと、成分表の版(migrations/0038_meal_app.sql)。
+  await env.DB.prepare("ALTER TABLE meals ADD COLUMN client_request_id TEXT").run().catch(() => {});
+  await env.DB.batch([
+    env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS meals_client_request_idx ON meals(client_request_id) WHERE client_request_id IS NOT NULL"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS meal_food_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)"),
+  ]);
   // Schema version 33: 料理(my_dishes)は使わないことにした(migrations/0034_drop_meal_dishes.sql)。
   if (needs(33)) await env.DB.prepare("DROP TABLE IF EXISTS my_dishes").run();
   // Schema version 29: 食事のお店の地図リンク(migrations/0030_meal_place_url.sql)。既にある DB は ALTER で足す(あれば何もしない)。

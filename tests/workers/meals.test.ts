@@ -12,6 +12,8 @@ import { POST as menusPost } from "@/app/api/meals/menus/route";
 import { DELETE as menuDelete, PUT as menuPut } from "@/app/api/meals/menus/[id]/route";
 import { POST as customFoodPost } from "@/app/api/meals/custom-foods/route";
 import { PUT as customFoodPut } from "@/app/api/meals/custom-foods/[code]/route";
+import { GET as statusGet } from "@/app/api/meals/status/route";
+import { GET as exportGet } from "@/app/api/meals/foods/export/route";
 import { emptyNutrients } from "@/app/lib/meal-nutrients";
 
 // 食事記録のAPI: 写真つきで記録 → Mac が取りに来る(Service Token だけ) → 解析結果を戻す → 画面で直して確定、の流れと、
@@ -461,5 +463,55 @@ describe("the food composition table", () => {
     expect(mine[0]).toMatchObject({ foodCode: "T01088", name: "水稲めし 精白米", per100: { kcal: 157, protein: 2.5, fat: 0 } });
     // LIKE の特殊文字は文字として探す
     expect(((await (await foodsGet(new Request("http://x/api/meals/foods?q=%25"))).json()) as Json).foods).toEqual([]);
+  });
+});
+
+describe("for the iPhone app", () => {
+  const requestId = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+  const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+
+  test("a resend with the same clientRequestId stores nothing more", async () => {
+    const first = await record({ clientRequestId: requestId });
+    expect(first.response.status).toBe(201);
+    const photos = await count("SELECT COUNT(*) AS n FROM storage_objects WHERE deleted_at IS NULL");
+    const again = await record({ clientRequestId: requestId.toUpperCase() });
+    expect(again.response.status).toBe(200);
+    expect(again.body).toEqual({ id: first.body.id, day: "2026-12-01", status: "pending", duplicate: true });
+    expect(await count("SELECT COUNT(*) AS n FROM storage_objects WHERE deleted_at IS NULL")).toBe(photos);
+  });
+
+  test("two sends at once leave one meal and no stray photo", async () => {
+    const id = "2b4e28ba-2fa1-11d2-883f-0016d3cca427";
+    const before = await count("SELECT COUNT(*) AS n FROM storage_objects WHERE deleted_at IS NULL");
+    const [a, b] = await Promise.all([record({ clientRequestId: id }), record({ clientRequestId: id })]);
+    expect([a.response.status, b.response.status].sort()).toEqual([200, 201]);
+    expect(a.body.id).toBe(b.body.id);
+    expect(await count("SELECT COUNT(*) AS n FROM storage_objects WHERE deleted_at IS NULL")).toBe(before + 1);
+  });
+
+  test("a clientRequestId that is not a UUID is refused", async () => {
+    expect((await record({ clientRequestId: "abc" })).response.status).toBe(400);
+  });
+
+  test("status returns only the asked meals and validates ids", async () => {
+    const { body } = await record();
+    const ok = await statusGet(new Request(`http://x/api/meals/status?ids=${body.id},00000000-0000-0000-0000-000000000000`));
+    expect(((await ok.json()) as Json).meals).toEqual([{ id: body.id, status: "pending", updatedAt: expect.any(String) }]);
+    for (const query of ["", "?ids=x", `?ids=${Array.from({ length: 21 }, () => crypto.randomUUID()).join(",")}`]) {
+      expect((await statusGet(new Request(`http://x/api/meals/status${query}`))).status, query).toBe(400);
+    }
+  });
+
+  test("the food export answers 304 until a food changes", async () => {
+    const load = async (version = "") => exportGet(new Request(`http://x/api/meals/foods/export?version=${version}`));
+    const first = (await (await load()).json()) as Json;
+    expect((await load(first.version)).status).toBe(304);
+    const response = await foodsPost(json("POST", { foods: [{ foodCode: "99999", name: "テスト食品", values: { ...emptyNutrients(), kcal: 42 } }] }, SERVICE));
+    expect(response.status).toBe(200);
+    const next = await load(first.version);
+    expect(next.status).toBe(200);
+    const body = (await next.json()) as Json;
+    expect(body.version).not.toBe(first.version);
+    expect(body.foods.find((food: Json) => food.code === "99999")).toMatchObject({ name: "テスト食品", source: "mext", per100: { kcal: 42 } });
   });
 });

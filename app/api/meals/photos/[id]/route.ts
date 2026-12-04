@@ -14,6 +14,6 @@ export const GET = route(async (_request: Request, { params }: Context) => {
   const object = photo ? await getPortalObject(photo.key) : null;
   if (!photo || !object) return Response.json({ error: "写真が見つかりません。" }, { status: 404 });
   return new Response(object.body, {
-    headers: { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+    headers: { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" },
   });
 });
