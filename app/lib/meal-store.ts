@@ -134,12 +134,13 @@ function itemStatements(mealId: string, items: MealItemInput[]) {
   return { statements: items.map((item, position) => itemInsert(mealId, position, item, nutrients[position])), totals: sumNutrients(nutrients) };
 }
 
-async function existingStatus(id: string): Promise<string | null> {
-  const row = await env.DB.prepare("SELECT status FROM meals WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ status: string }>();
-  return row?.status ?? null;
+async function existingStatus(id: string): Promise<{ status: string; updatedAt: string } | null> {
+  const row = await env.DB.prepare("SELECT status, updated_at FROM meals WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ status: string; updated_at: string }>();
+  return row ? { status: row.status, updatedAt: row.updated_at } : null;
 }
 
-export type SaveResult = "saved" | "not_found" | "conflict";
+/** stale: 開いた後に、ほかの画面(Web・アプリ)や解析で変わっていた(baseUpdatedAt を渡したときだけ見る) */
+export type SaveResult = "saved" | "not_found" | "conflict" | "stale";
 
 type AnalysisSave =
   | { status: "ready"; items: MealItemInput[]; notes: AnalysisNotes; promptVersion: string; model: string; seconds: number | null; raw: string }
@@ -147,7 +148,7 @@ type AnalysisSave =
 
 /** Mac の解析結果を保存する。解析中(か解析待ち)の食事にだけ書く(確定済み・画面で直したものは上書きしない) */
 export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<SaveResult> {
-  const status = await existingStatus(id);
+  const status = (await existingStatus(id))?.status;
   if (!status) return "not_found";
   if (status !== "analyzing" && status !== "pending") return "conflict";
   const now = new Date().toISOString();
@@ -174,10 +175,12 @@ export async function saveAnalysis(id: string, analysis: AnalysisSave): Promise<
 type Edit = { items: MealItemInput[]; confirm: boolean; fields: Pick<MealFields, "eatenAt" | "day" | "mealType" | "placeKind" | "placeName" | "placeUrl" | "note"> };
 
 /** 画面で直した品目を保存する(confirm なら確定)。品目の栄養と食事の合計は、ここで掛け算し直す(クライアントの値は信用しない) */
-export async function saveEdits(id: string, edit: Edit): Promise<SaveResult> {
-  const status = await existingStatus(id);
-  if (!status) return "not_found";
-  if (status === "pending" || status === "analyzing") return "conflict";
+export async function saveEdits(id: string, edit: Edit, baseUpdatedAt?: string): Promise<SaveResult> {
+  const current = await existingStatus(id);
+  if (!current) return "not_found";
+  if (current.status === "pending" || current.status === "analyzing") return "conflict";
+  // 読んでから書くまでの間に変わる隙はあるが、使うのは1人なので、品目をまるごと上書きする事故を防げれば足りる
+  if (baseUpdatedAt && baseUpdatedAt !== current.updatedAt) return "stale";
   const now = new Date().toISOString();
   const { statements, totals } = itemStatements(id, edit.items);
   await env.DB.batch([

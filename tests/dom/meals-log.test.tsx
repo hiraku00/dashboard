@@ -69,7 +69,7 @@ test("time, place and the like are folded into one details line that still shows
 
 const MEAL = (patch: Partial<MealView> = {}): MealView => ({
   id: "00000000-0000-4000-8000-0000000000a1", eatenAt: "2026-12-01T05:10:00.000Z", day: "2026-12-01", mealType: "lunch", placeKind: "out", placeName: "ร้านป้า", placeUrl: "",
-  status: "confirmed", error: "", note: "", photoIds: ["00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b2"],
+  status: "confirmed", error: "", note: "", updatedAt: "2026-12-01T05:20:00.000Z", photoIds: ["00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b2"],
   items: [{ id: "i1", name: "ガパオライス", nameTh: "", grams: 300, source: "estimate", confidence: 0.8, portionNote: "", per100: { ...per100(150), protein: 6, salt: 1 }, hasExtra: true, ingredients: [], detail: { observations: "", portionBasis: "", alternatives: [], dishRef: "", eatenRatio: 1, cooking: "", flags: [] } }],
   totals: { ...per100(450), protein: 18, salt: 3 }, notes: { memoApplied: [], assumptions: [], questions: [] }, ...patch,
 });

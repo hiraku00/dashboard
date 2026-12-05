@@ -168,6 +168,26 @@ describe("the Mac analysis loop", () => {
     expect(late.status).toBe(409);
   });
 
+  test("a save based on an old copy is refused, so it does not overwrite a change made elsewhere", async () => {
+    const { body } = await record();
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    // 同じミリ秒に続けて書いても時刻が変わるように、開いた時点の時刻を古くしておく
+    await env.DB.prepare("UPDATE meals SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(body.id).run();
+    const opened = ((await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json).meals.find((entry: Json) => entry.id === body.id);
+    expect(opened.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // 別の画面が先に直す
+    expect((await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 300, source: "manual" }], baseUpdatedAt: opened.updatedAt }), context(body.id))).status).toBe(200);
+    // 古い写しのまま保存すると断る(品目は 300g のまま)
+    const stale = await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 100, source: "manual" }], confirm: true, baseUpdatedAt: opened.updatedAt }), context(body.id));
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as Json).code).toBe("stale");
+    const row = await env.DB.prepare("SELECT grams FROM meal_items WHERE meal_id = ?").bind(body.id).first<{ grams: number }>();
+    expect(row!.grams).toBe(300);
+    // baseUpdatedAt を付けない保存(前の版のクライアント)は、今までどおり通る
+    expect((await mealPut(json("PUT", { items: [{ ...GAPAO, grams: 100, source: "manual" }] }), context(body.id))).status).toBe(200);
+  });
+
   test("a failed analysis shows its reason, can be fixed by hand, and can be analysed again", async () => {
     const { body } = await record();
     await claim();
