@@ -41,6 +41,8 @@ export type MealView = {
   status: MealStatus;
   error: string;
   note: string;
+  /** 最後に変わった時刻。保存のときに baseUpdatedAt として送り返すと、ほかの画面で直されていたら 409 になる */
+  updatedAt: string;
   photoIds: string[];
   items: MealItemView[];
   totals: Nutrients;
@@ -142,6 +144,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     status: row.status as MealStatus,
     error: String(row.error ?? ""),
     note: String(row.note ?? ""),
+    updatedAt: String(row.updated_at ?? ""),
     photoIds,
     items,
     totals: itemTotals(items),

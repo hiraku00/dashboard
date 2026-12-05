@@ -4,7 +4,7 @@ import { copyMeal, currentMealFields, deleteMeal, keepOnlyPhoto, requeueMeal, sa
 import { route } from "@/app/lib/route";
 
 /** 画面で食事を直す。
- *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, eatenAt?, mealType?, placeKind?, placeName?, placeUrl?, note? }:
+ *  PUT { items: [{ name, nameTh?, grams, source, per100, ingredients?, portionNote?, confidence? }], confirm?: boolean, eatenAt?, mealType?, placeKind?, placeName?, placeUrl?, note?, baseUpdatedAt? }:
  *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
  *  POST { action: "keep_photo", photoId }: 写真を1枚だけ残す(ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は不可)。
  *  POST { action: "copy", eatenAt, mealType }: 確定済みの食事を、別の時刻・食事の種類で複製する(品目・場所を写す。写真・メモは写さない)。確定前は409。
@@ -37,9 +37,12 @@ export const PUT = route(async (request: Request, { params }: Context) => {
     note: body.note ?? current.note,
   });
   if (!fields.ok) return Response.json({ error: fields.error }, { status: 400 });
-  const result = await saveEdits(id, { items: items.items, confirm, fields: fields.fields });
+  // 任意。開いたときの updatedAt。違えば、ほかの画面で直されたものを上書きしないよう 409(code: "stale")
+  const baseUpdatedAt = typeof body.baseUpdatedAt === "string" && body.baseUpdatedAt ? body.baseUpdatedAt : undefined;
+  const result = await saveEdits(id, { items: items.items, confirm, fields: fields.fields }, baseUpdatedAt);
   if (result === "not_found") return notFound();
   if (result === "conflict") return Response.json({ error: "解析中の食事は直せません。解析が終わってから直してください。" }, { status: 409 });
+  if (result === "stale") return Response.json({ error: "ほかの画面で直されていました。取り直してから直してください。", code: "stale" }, { status: 409 });
   return Response.json({ ok: true, id, status: confirm ? "confirmed" : "ready" });
 });
 
