@@ -71,7 +71,7 @@ export type MealsModel = {
   /** その日に効いている目標(まだ設定していなければ null。画面は仮の値を使う) */
   target: TargetRow | null;
   /** その日の体重の記録と、直近の体重(あれば) */
-  body: { today: BodyLog | null; latest: BodyLog | null };
+  body: { today: BodyLog | null; latest: BodyLog | null; previous: BodyLog | null };
   /** その日の食事(時刻順) */
   meals: MealView[];
   /** 解析待ち・解析中・確認待ち・失敗の食事(新しい順、日をまたいで) */

@@ -31,7 +31,7 @@ async function assemble(rows: MealRow[]): Promise<MealView[]> {
 
 export async function mealsModel(day: string, today: string): Promise<MealsModel> {
   await ensureSchema({ seed: false });
-  const [dayRows, inboxRows, placeRows, menuRows, customRows, targetRows, bodyToday, bodyLatest] = await env.DB.batch([
+  const [dayRows, inboxRows, placeRows, menuRows, customRows, targetRows, bodyToday, bodyLatest, bodyPrevious] = await env.DB.batch([
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE day = ? AND deleted_at IS NULL ORDER BY eaten_at`).bind(day),
     env.DB.prepare(`SELECT ${MEAL_COLUMNS} FROM meals WHERE status <> 'confirmed' AND deleted_at IS NULL ORDER BY eaten_at DESC LIMIT ?`).bind(INBOX_LIMIT),
     // 店ごとに1行。地図リンクは、その店で最後に貼ったもの
@@ -46,6 +46,8 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
       ORDER BY (effective_from <= ?1) DESC, CASE WHEN effective_from <= ?1 THEN effective_from END DESC, effective_from ASC LIMIT 1`).bind(day),
     env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day = ?").bind(day),
     env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day <= ? ORDER BY day DESC LIMIT 1").bind(day),
+    // その日より前の最後の記録(アプリが「前回から ±」を出す)
+    env.DB.prepare("SELECT day, weight_kg, body_fat_pct FROM body_logs WHERE day < ? ORDER BY day DESC LIMIT 1").bind(day),
   ]);
   const menus = await menuViews((menuRows.results ?? []) as MealRow[]);
   const dayList = (dayRows.results ?? []) as MealRow[];
@@ -61,7 +63,7 @@ export async function mealsModel(day: string, today: string): Promise<MealsModel
     menus,
     customFoods: ((customRows.results ?? []) as MealRow[]).map((row): CustomFoodView => ({ foodCode: String(row.food_code), name: String(row.name), note: String(row.note ?? ""), per100: readNutrients(row) ?? emptyNutrients() })),
     target: ((targetRows.results ?? [])[0] ? targetRowFrom((targetRows.results ?? [])[0] as MealRow) : null),
-    body: { today: bodyLog((bodyToday.results ?? [])[0] as MealRow | undefined), latest: bodyLog((bodyLatest.results ?? [])[0] as MealRow | undefined) },
+    body: { today: bodyLog((bodyToday.results ?? [])[0] as MealRow | undefined), latest: bodyLog((bodyLatest.results ?? [])[0] as MealRow | undefined), previous: bodyLog((bodyPrevious.results ?? [])[0] as MealRow | undefined) },
     meals: dayList.map((row) => byId.get(String(row.id))!),
     inbox: inboxList.map((row) => byId.get(String(row.id))!),
   };

@@ -15,7 +15,7 @@ afterEach(() => {
 const per100 = (kcal: number, extra: Record<string, number> = {}) => ({ ...emptyNutrients(), kcal, ...extra });
 
 const MODEL: MealsModel = {
-  today: "2026-12-01", day: "2026-12-01", meals: [], inbox: [], recentPlaces: [], customFoods: [], target: null, body: { today: null, latest: null },
+  today: "2026-12-01", day: "2026-12-01", meals: [], inbox: [], recentPlaces: [], customFoods: [], target: null, body: { today: null, latest: null, previous: null },
   menus: [
     { id: "00000000-0000-4000-8000-000000000001", name: "夜の定番", mealType: "dinner", useCount: 5, items: [
       { foodCode: "11219", label: "鶏むね(皮つき)", grams: 270, per100: per100(133, { protein: 21.3 }) },

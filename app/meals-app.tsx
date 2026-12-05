@@ -484,6 +484,20 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
   const [copying, setCopying] = useState(false);
   const [copyAt, setCopyAt] = useState(() => bangkokLocal(new Date()));
   const [copyType, setCopyType] = useState<MealType>(() => defaultMealType(hourOf(bangkokLocal(new Date()))));
+  // 開いた(または最後にサーバーと揃えた)ときの更新時刻。保存のとき送り、ほかの画面(アプリ)で直されていたら 409 で止める(§5.5)
+  const [base, setBase] = useState(meal.updatedAt);
+  const [syncedNote, setSyncedNote] = useState(meal.note);
+  // 直していなければ、新しい内容に揃える(描画の途中で揃える React の書き方)。直している途中なら、そのまま(保存すると 409 で知らせる)
+  if (meal.updatedAt !== base && !dirty) {
+    setItems(meal.items);
+    setEatenAt(bangkokLocal(new Date(meal.eatenAt)));
+    setMealType(meal.mealType);
+    setPlace({ kind: meal.placeKind, name: meal.placeName, url: meal.placeUrl, lat: null, lng: null });
+    // 書きかけのメモは残す
+    if (memo === syncedNote) setMemo(meal.note);
+    setSyncedNote(meal.note);
+    setBase(meal.updatedAt);
+  }
   const editable = meal.status === "ready" || meal.status === "failed" || meal.status === "confirmed";
   const totals = itemTotals(items);
 
@@ -519,7 +533,13 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
     }
   }
 
-  const save = (confirm: boolean) => request(`/api/meals/${meal.id}`, {
+  const save = async (confirm: boolean) => {
+    const ok = await put(confirm);
+    // 保存した内容が新しい正本になる(読み直した内容に揃え、次の保存の基準も取り直す)
+    if (ok) setDirty(false);
+    return ok;
+  };
+  const put = (confirm: boolean) => request(`/api/meals/${meal.id}`, {
     method: "PUT", headers: { "content-type": "application/json" },
     body: JSON.stringify({
       confirm,
@@ -529,6 +549,7 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
       placeName: place.kind === "out" ? place.name : "",
       placeUrl: place.kind === "out" ? place.url : "",
       items: items.map((item) => ({ name: item.name, nameTh: item.nameTh, grams: item.grams, source: item.source, confidence: item.confidence, portionNote: item.portionNote, per100: item.per100, extraUnknown: !item.hasExtra, ingredients: item.ingredients, detail: item.detail })),
+      baseUpdatedAt: base,
     }),
   }, "保存できませんでした。");
   const reanalyze = () => request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze" }) }, "解析し直せませんでした。");
