@@ -30,7 +30,7 @@
 | `POST /api/text-tube/imports/run`         | `{ youtubeVideoId, itemId? }`で1本をTextTubeへ登録（動画情報＋字幕、要約は空）。結果は`reflected`（既にある）/`running`（別で実行中）/`done`/`failed`。自動登録と手動の「TextTubeへ反映」の共通の窓口。 |
 | `GET /api/text-tube/imports/attention`    | 対応が必要な登録（`failed`、または10分以上進んでいない`stuck`）の一覧。Watch List上部の帯が使う。                                                              |
 | `POST /api/text-tube/imports/:id/dismiss` | 上記の帯から1件を閉じる。                                                                                                                                   |
-| `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は23項目（`app/lib/meal-nutrients.ts`。リン・亜鉛・葉酸・コレステロールは後から足した項目）。`target`（その日に効く目標）と`body`（その日と直近の体重）も返す。 |
+| `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は23項目（`app/lib/meal-nutrients.ts`。リン・亜鉛・葉酸・コレステロールは後から足した項目）。`target`（その日に効く目標）と`body`（その日・直近・その日より前の最後の体重。`today`・`latest`・`previous`）も返す。 |
 | `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`、履歴・検索からは`pickedItems`（`{kind:"food",foodCode,label,grams}`か`{kind:"past",itemId,grams}`。栄養値はサーバーが読み直す）を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 `clientRequestId`（UUID、任意）が同じ食事があれば、保存せず200 `{ id, day, status, duplicate: true }`（再送用）。 |
 | `PUT /api/meals/:id`                      | 品目をまるごと入れ替え（`confirm: true`で確定）。栄養の値と合計は、サーバーが`per100 × grams`で計算し直す。解析中の食事は409。任意の`baseUpdatedAt`（食事の`updatedAt`）がいまの値と違えば409（`code: "stale"`。ほかの画面で直されたものを上書きしない）。 |
 | `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |

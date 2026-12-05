@@ -19,7 +19,7 @@ afterEach(() => {
 
 const per100 = (kcal: number) => ({ ...emptyNutrients(), kcal });
 const MODEL: MealsModel = {
-  today: "2026-12-01", day: "2026-12-01", meals: [], inbox: [], recentPlaces: [], customFoods: [], target: null, body: { today: null, latest: null },
+  today: "2026-12-01", day: "2026-12-01", meals: [], inbox: [], recentPlaces: [], customFoods: [], target: null, body: { today: null, latest: null, previous: null },
   menus: [{ id: "00000000-0000-4000-8000-000000000001", name: "夜の定番", mealType: "dinner", useCount: 1, items: [{ foodCode: "04046", label: "納豆", grams: 45, per100: per100(184) }] }],
 };
 
@@ -174,4 +174,17 @@ test("searching a my-menu's name in the history tab offers the menu, and tapping
   fireEvent.click(add);
   fireEvent.click(add);                                                              // 二度押しても、同じ食材は重ねない
   expect(screen.getByLabelText("選んだ物").querySelectorAll("li")).toHaveLength(2);
+});
+
+test("saving sends the time the card was opened, and a newer meal from elsewhere replaces an unedited card", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const opened = MEAL({ status: "ready", updatedAt: "2026-12-01T05:00:00.000Z" });
+  const { rerender } = render(<MealCard meal={opened} recent={[]} onChanged={vi.fn()} />);
+  // ほかの画面で直された(直していないカードは新しい内容に揃い、その時刻を送る)
+  rerender(<MealCard meal={{ ...opened, updatedAt: "2026-12-01T06:00:00.000Z" }} recent={[]} onChanged={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "確定する" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toMatchObject({ confirm: true, baseUpdatedAt: "2026-12-01T06:00:00.000Z" });
 });

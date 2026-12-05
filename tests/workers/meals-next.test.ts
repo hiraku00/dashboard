@@ -147,9 +147,15 @@ describe("body weight", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM body_logs WHERE day = '2026-11-10'").first<{ n: number }>())!.n).toBe(1);
     const same = await model("2026-11-10");
     expect(same.body.today).toEqual({ day: "2026-11-10", weightKg: 67.5, bodyFatPct: null });
+    expect(same.body.previous).toBeNull();
     const later = await model("2026-11-12");
     expect(later.body.today).toBeNull();
     expect(later.body.latest.weightKg).toBe(67.5);
+    expect(later.body.previous.weightKg).toBe(67.5);
+    await bodyPut(json("PUT", { day: "2026-11-12", weightKg: 67 }));
+    const next = await model("2026-11-12");
+    expect([next.body.today.weightKg, next.body.latest.weightKg, next.body.previous.weightKg]).toEqual([67, 67, 67.5]);
+    await bodyDelete(new Request("http://x/api/meals/body?day=2026-11-12", { method: "DELETE" }));
     expect(((await (await bodyDelete(new Request("http://x/api/meals/body?day=2026-11-10", { method: "DELETE" }))).json()) as Json).deleted).toBe(true);
     expect((await model("2026-11-12")).body.latest).toBeNull();
   });
