@@ -183,7 +183,58 @@ export function buildSleepNights(samples: SleepSample[]): SleepNight[] {
   return nights.sort((a, b) => a.day.localeCompare(b.day));
 }
 
-type RawBody = { days?: unknown; sleep?: unknown; sleepFrom?: unknown };
+type RawBody = { days?: unknown; series?: unknown; sleep?: unknown; sleepFrom?: unknown };
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** ショートカットが日付を文字にしたもの("2026/12/04 7:29"・"2026-12-4"・"2026年12月4日"・"Dec 4, 2026 at 7:29 AM")から、日(YYYY-MM-DD)を読む。読めなければ null */
+export function readDayText(value: string): string | null {
+  const numeric = /(\d{4})\s*[/.\-年]\s*(\d{1,2})\s*[/.\-月]\s*(\d{1,2})/.exec(value);
+  let year: number, month: number, day: number;
+  if (numeric) {
+    [year, month, day] = [Number(numeric[1]), Number(numeric[2]), Number(numeric[3])];
+  } else {
+    const english = /([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/.exec(value);
+    const at = english ? MONTHS.indexOf(english[1].toLowerCase()) : -1;
+    if (!english || at < 0) return null;
+    [year, month, day] = [Number(english[3]), at + 1, Number(english[2])];
+  }
+  const text = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return isHealthDay(text) ? text : null;
+}
+
+/** ショートカットの「ヘルスケアサンプルを検索」(日ごとにグループ化)→「各項目を繰り返す」→「テキスト」で作る行
+ *  ("日付|値"。例 "2026/12/04 7:29|13439")を、日ごとの行にまとめる。同じ日が複数あれば後の行が勝つ。
+ *  値が 0 の行は、記録の無い日(「欠けた日を埋める」)なので、届いていない扱いにする(保存済みの値を 0 で消さない)。 */
+function seriesRows(series: unknown, warnings: string[]): { rows: Map<string, Record<string, unknown>> } | { error: string } {
+  const rows = new Map<string, Record<string, unknown>>();
+  if (series === undefined || series === null || series === "") return { rows };
+  if (typeof series !== "object" || Array.isArray(series)) return { error: "seriesはオブジェクトにしてください。" };
+  const fields = new Set<string>([...HEALTH_METRICS.map((metric) => metric.field), "weightKg", "bodyFatPct"]);
+  for (const [field, raw] of Object.entries(series as Record<string, unknown>)) {
+    if (!fields.has(field)) {
+      warnings.push(`seriesの項目名「${field}」は分からないので飛ばしました。`);
+      continue;
+    }
+    const lines = typeof raw === "string" ? raw.split(/\r?\n/) : raw;
+    if (!Array.isArray(lines)) return { error: `series.${field}は配列(または改行で区切った文字)にしてください。` };
+    if (lines.length > MAX_HEALTH_DAYS + 1) return { error: `series.${field}は${MAX_HEALTH_DAYS}日分までです。` };
+    for (const line of lines) {
+      const text = typeof line === "string" ? line.trim() : "";
+      if (!text) continue;
+      const cut = text.lastIndexOf("|");
+      const day = cut < 0 ? null : readDayText(text.slice(0, cut));
+      const value = cut < 0 ? null : readNumber(text.slice(cut + 1));
+      if (!day || value === null) {
+        warnings.push(`series.${field}の読めない行を飛ばしました: ${JSON.stringify(text)}`);
+        continue;
+      }
+      if (value === 0) continue;
+      rows.set(day, { ...rows.get(day), day, [field]: value });
+    }
+  }
+  return { rows };
+}
 
 /** 本文を読む。形が違えば error。1件の読めない値は warnings に書いて、その値だけ捨てる */
 export function parseHealthPayload(body: unknown, now = new Date()): { ok: true; payload: HealthPayload } | { ok: false; error: string } {
@@ -193,13 +244,25 @@ export function parseHealthPayload(body: unknown, now = new Date()): { ok: true;
   const rawDays = raw.days === undefined ? [] : raw.days;
   if (!Array.isArray(rawDays)) return { ok: false, error: "daysは配列にしてください。" };
   if (rawDays.length > MAX_HEALTH_DAYS) return { ok: false, error: `daysは${MAX_HEALTH_DAYS}日分までです。` };
+  const fromSeries = seriesRows(raw.series, warnings);
+  if ("error" in fromSeries) return { ok: false, error: fromSeries.error };
+  // days の行と series の行を、同じ日どうしで1行に合わせる(同じ項目は series が勝つ)
+  const mergedDays = new Map<string, Record<string, unknown>>();
+  const loose: unknown[] = [];
+  for (const entry of rawDays) {
+    const row = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+    if (typeof row.day === "string" && isHealthDay(row.day)) mergedDays.set(row.day, { ...mergedDays.get(row.day), ...row });
+    else loose.push(row);
+  }
+  for (const [day, row] of fromSeries.rows) mergedDays.set(day, { ...mergedDays.get(day), ...row });
+  if (mergedDays.size + loose.length > MAX_HEALTH_DAYS) return { ok: false, error: `日数は${MAX_HEALTH_DAYS}日分までです。` };
   const rawSleep = raw.sleep === undefined || raw.sleep === "" ? [] : raw.sleep;
   if (!Array.isArray(rawSleep)) return { ok: false, error: "sleepは配列にしてください。" };
   if (rawSleep.length > MAX_SLEEP_SAMPLES) return { ok: false, error: `sleepは${MAX_SLEEP_SAMPLES}件までです。` };
   const latest = shiftDay(todoDate(now), 1);
 
   const days: HealthDayInput[] = [];
-  for (const entry of rawDays) {
+  for (const entry of [...mergedDays.values(), ...loose]) {
     const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
     if (!isHealthDay(row.day)) {
       warnings.push(`日付の読めない行を飛ばしました: ${JSON.stringify(row.day ?? null)}`);

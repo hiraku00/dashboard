@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildSleepNights, normalizeLocalTime, parseHealthPayload, readBodyFat, readNumber, readSleepStage, unionMinutes } from "../app/lib/health-input.ts";
+import { buildSleepNights, normalizeLocalTime, parseHealthPayload, readBodyFat, readDayText, readNumber, readSleepStage, unionMinutes } from "../app/lib/health-input.ts";
 
 const NOW = new Date("2026-12-06T02:00:00Z"); // バンコクで 12/6 09:00
 const sample = (start, end, stage) => ({ start, end, stage });
@@ -102,5 +102,49 @@ describe("payload", () => {
     expect(parseHealthPayload(null).ok).toBe(false);
     expect(parseHealthPayload({ days: {} }).ok).toBe(false);
     expect(parseHealthPayload({ days: Array.from({ length: 32 }, () => ({})) }).ok).toBe(false);
+  });
+});
+
+describe("series lines from the shortcut", () => {
+  test("dates written as text are read in the forms the phone produces", () => {
+    expect(readDayText("2026/12/04, 7:29")).toBe("2026-12-04");
+    expect(readDayText("2026/12/4 7:29")).toBe("2026-12-04");
+    expect(readDayText("2026-12-04")).toBe("2026-12-04");
+    expect(readDayText("2026年12月4日 7:29")).toBe("2026-12-04");
+    expect(readDayText("Dec 4, 2026 at 7:29 AM")).toBe("2026-12-04");
+    expect(readDayText("December 4, 2026")).toBe("2026-12-04");
+    expect(readDayText("Yesterday, 8:51")).toBe(null);
+    expect(readDayText("2026/13/40")).toBe(null);
+  });
+
+  test("lines of date|value become per-day rows, merged across items and with days", () => {
+    const parsed = parseHealthPayload({
+      days: [{ day: "2026-12-05", restingHr: 58 }],
+      series: {
+        steps: ["2026/12/04, 7:29|13439", "2026/12/05, 8:51|4,663", "2026/12/06, 7:06|0"],
+        distanceKm: "2026/12/05 8:51|3.2\n2026/12/04 7:29|9.8",
+        weightKg: ["2026/12/05|70.24"],
+      },
+    }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.warnings).toEqual([]);
+    const byDay = Object.fromEntries(parsed.payload.days.map((day) => [day.day, day]));
+    expect(Object.keys(byDay).sort()).toEqual(["2026-12-04", "2026-12-05"]);
+    expect(byDay["2026-12-04"].metrics).toEqual({ steps: 13439, distance_km: 9.8 });
+    expect(byDay["2026-12-05"].metrics).toEqual({ steps: 4663, distance_km: 3.2, resting_hr: 58 });
+    expect(byDay["2026-12-05"].weightKg).toBe(70.2);
+  });
+
+  test("unreadable lines and unknown items are reported, not fatal", () => {
+    const parsed = parseHealthPayload({ series: { steps: ["no date|5", "2026/12/05 8:00", "2026/12/05 8:00|abc", ""], bogus: ["2026/12/05|1"] } }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.days).toEqual([]);
+    expect(parsed.payload.warnings).toHaveLength(4);
+  });
+
+  test("a wrong shape is refused", () => {
+    expect(parseHealthPayload({ series: [] }, NOW).ok).toBe(false);
+    expect(parseHealthPayload({ series: { steps: 5 } }, NOW).ok).toBe(false);
+    expect(parseHealthPayload({ series: { steps: Array.from({ length: 33 }, () => "2026/12/05|1") } }, NOW).ok).toBe(false);
   });
 });
