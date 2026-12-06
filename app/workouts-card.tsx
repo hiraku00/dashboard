@@ -43,6 +43,7 @@ function SetTable({ exercise, names, unit, formula }: { exercise: WorkoutExercis
       {exercise.notes ? <p className="wk-note">{exercise.notes}</p> : null}
       <div className="table-scroll">
         <table className="asset-table wk-sets">
+          <colgroup><col className="wk-col-set" /><col className="wk-col-weight" /><col className="wk-col-reps" /><col className="wk-col-e1rm" /><col className="wk-col-done" /><col /></colgroup>
           <thead><tr><th>セット</th><th className="num">重量</th><th className="num">回数</th><th className="num">推定1RM</th><th>完了</th><th>メモ</th></tr></thead>
           <tbody>
             {exercise.sets.map((set, index) => (
