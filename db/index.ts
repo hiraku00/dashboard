@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -499,6 +499,16 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   await env.DB.batch([
     env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS meals_client_request_idx ON meals(client_request_id) WHERE client_request_id IS NOT NULL"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS meal_food_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)"),
+  ]);
+  // Schema version 39: ヘルスケア(migrations/0042_health.sql、docs/health-shortcut.md)。
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_daily (
+      day TEXT NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (day, metric)
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_sleep (
+      day TEXT PRIMARY KEY, start_at TEXT NOT NULL, end_at TEXT NOT NULL, asleep_min INTEGER NOT NULL,
+      in_bed_min INTEGER, core_min INTEGER, deep_min INTEGER, rem_min INTEGER, awake_min INTEGER, updated_at TEXT NOT NULL
+    )`),
   ]);
   // Schema version 38: 「確かめたいこと」への本人の答え(migrations/0041_meal_analysis_answers.sql)。メモとは別に持ち、解析し直すときに渡す。
   await env.DB.prepare("ALTER TABLE meals ADD COLUMN analysis_answers TEXT NOT NULL DEFAULT '[]'").run().catch(() => {});

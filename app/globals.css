@@ -1607,3 +1607,17 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 }
 /* メニュー作成の履歴は、下の「食品を探す」と「保存する」が遠くならないように、中でスクロールする */
 .mp-history[aria-label="足せる履歴"] { max-height:300px; overflow-y:auto; }
+/* ヘルスケア(/health)。グラフは食事の推移(.ms-*)と同じ部品 */
+.mb-segment a { display:inline-flex; align-items:center; min-height:36px; border-radius:9px; padding:6px 12px; color:var(--muted); font-size:13px; font-weight:700; white-space:nowrap; text-decoration:none; }
+.mb-segment a.is-current { background:#fff; color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+@media (prefers-color-scheme:dark) { .mb-segment a.is-current { background:rgba(255,255,255,.16); color:inherit; } }
+.hl-received { font-size:13px; }
+.hl-latest { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
+.hl-latest .ms-stat { background:var(--surface); border:1px solid var(--line); }
+.hl-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.hl-avg { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.hl-chart .panel-heading { flex-direction:row; align-items:flex-start; }
+.hl-table-scroll { overflow-x:auto; }
+.hl-table { min-width:560px; }
+.hl-table th,.hl-table td { white-space:nowrap; font-variant-numeric:tabular-nums; }
+@media (max-width:760px) { .hl-grid { grid-template-columns:1fr; } .hl-latest { grid-template-columns:repeat(2,minmax(0,1fr)); } }

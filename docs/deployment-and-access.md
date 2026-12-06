@@ -102,6 +102,16 @@ npx wrangler secret put ACCESS_APP_CLIENT_IDS
 
 secret が無いと、このトークンは collector 用のトークンと同じ範囲を呼べます。`ACCESS_TEAM_DOMAIN`・`ACCESS_AUD` が無いと、パスの制限は働きません。端末を失くしたときは Zero Trust でトークンを失効させます。
 
+#### ヘルスケアのショートカットのトークン
+
+iPhone のショートカット（[ヘルスケアとショートカット](health-shortcut.md)）は専用の Service Token `health-shortcut` を使います。Worker の secret `ACCESS_HEALTH_CLIENT_IDS` にこのトークンの client id を入れると、そのトークンは `POST /api/health/daily` だけを呼べて、ほかのパスは403になります。
+
+```bash
+npx wrangler secret put ACCESS_HEALTH_CLIENT_IDS
+```
+
+secret が無いと、このトークンは collector 用のトークンと同じ範囲を呼べます。
+
 #### ちきりんオプチャの同期API
 
 `collector/line_openchat` は同じService Token（Keychain `manage-asset:portal-sync`）で `POST /api/openchat/sync` と `GET /api/openchat/ledger` を呼びます。Access Applicationの保護対象は `dashboard.hiraku00.workers.dev` のホスト全体（パス指定なし）で、Service Authポリシー「manage-asset portal sync」がアプリ全体に付いているため、`/api/openchat/*` にも追加の設定は不要です（2026-09-24にダッシュボードで確認）。今後、保護対象をパス単位に絞る場合は、`/api/openchat/*` を `/api/manage-asset/sync` と同じService Authの対象に含めてください。

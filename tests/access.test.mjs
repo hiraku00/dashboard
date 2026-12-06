@@ -5,7 +5,7 @@ import {
   guardRequest,
   isAccessConfigured,
   readAssertion,
-  readAppClientIds,
+  readAppClientIds, readHealthClientIds,
   readConfig,
   requireServiceToken,
   verifyAccessJwt,
@@ -207,6 +207,20 @@ test("the app token reaches only the meal API", async () => {
 test("other callers, and every caller without the secret, are not restricted by path", async () => {
   expect(await guardRequest(await serviceRequest("/api/todos", OTHER_ID), appEnv)).toBe(null);
   expect(await guardRequest(await serviceRequest("/api/todos", APP_ID), { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD })).toBe(null);
+});
+
+const HEALTH_ID = "health-client-id.access";
+const healthEnv = { ...appEnv, ACCESS_HEALTH_CLIENT_IDS: HEALTH_ID };
+
+test("the health shortcut's token reaches only the health ingest", async () => {
+  expect(readHealthClientIds({ ACCESS_HEALTH_CLIENT_IDS: " h1 ,h2" })).toEqual(["h1", "h2"]);
+  expect(await guardRequest(await serviceRequest("/api/health/daily", HEALTH_ID), healthEnv)).toBe(null);
+  for (const path of ["/health", "/api/health", "/api/health/dailyx", "/api/meals", "/api/todos", "/api/health/daily/%2e%2e"]) {
+    expect((await guardRequest(await serviceRequest(path, HEALTH_ID), healthEnv))?.status, path).toBe(403);
+  }
+  // 食事アプリのトークンは、ヘルスケアの受け取りを呼べない
+  expect((await guardRequest(await serviceRequest("/api/health/daily", APP_ID), healthEnv))?.status).toBe(403);
+  expect((await requireServiceToken(await serviceRequest("/api/meals/pending", HEALTH_ID), healthEnv))?.status).toBe(403);
 });
 
 test("requireServiceToken refuses the app token but not another service token", async () => {

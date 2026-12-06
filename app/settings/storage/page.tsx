@@ -35,6 +35,7 @@ const D1_ROWS: Array<{ group: UsageGroupKey; name: string; records?: keyof D1Bac
   { group: "dailyReports", name: "作業日報", records: "dailyReports", unit: "日分" },
   { group: "morningPages", name: "モーニングページ", records: "morningPages", unit: "ページ" },
   { group: "meals", name: "食事（記録・成分表）" },
+  { group: "health", name: "ヘルスケア" },
   { group: "system", name: "台帳・同期の記録など" },
 ];
 
