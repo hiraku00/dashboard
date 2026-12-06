@@ -1694,6 +1694,22 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .wk-ex-table .wk-category th { background:rgba(60,60,67,.045); color:var(--muted); font-size:11px; letter-spacing:.05em; }
 .wk-ex-table a { color:var(--blue-strong); font-weight:650; text-decoration:none; }
 .wk-ex-table tr.is-selected td { background:var(--blue-soft); }
+.asset-workspace .asset-table.wk-ex-table,.asset-workspace .asset-table.wk-history-table { table-layout:fixed; width:100%; min-width:0; }
+/* セットの表は幅を固定して種目どうしで列をそろえる。メモの分の余白がとれないスマホでは横にスクロールする */
+.asset-workspace .asset-table.wk-sets:not(.wk-sets-edit) { table-layout:fixed; width:100%; min-width:420px; }
+.asset-workspace .asset-table.wk-sets:not(.wk-sets-edit) th,.asset-workspace .asset-table.wk-ex-table th,.asset-workspace .asset-table.wk-history-table th { white-space:nowrap; }
+.asset-workspace .asset-table.wk-sets:not(.wk-sets-edit) th,.asset-workspace .asset-table.wk-sets:not(.wk-sets-edit) td,.asset-workspace .asset-table.wk-ex-table th,.asset-workspace .asset-table.wk-ex-table td,.asset-workspace .asset-table.wk-history-table th,.asset-workspace .asset-table.wk-history-table td { padding:10px 8px; }
+.asset-workspace .asset-table.wk-sets:not(.wk-sets-edit) td.num,.asset-workspace .asset-table.wk-ex-table td.num,.asset-workspace .asset-table.wk-history-table td.num,.asset-workspace .asset-table.wk-ex-table td:nth-child(3) { white-space:nowrap; }
+.asset-workspace .asset-table.wk-ex-table th:first-child,.asset-workspace .asset-table.wk-ex-table td:first-child { position:static; box-shadow:none; overflow-wrap:anywhere; }
+.asset-workspace .asset-table.wk-ex-table td:first-child { background:transparent; }
+.asset-workspace .asset-table.wk-ex-table tr.is-selected td:first-child { background:var(--blue-soft); }
+.wk-col-set { width:38px; } .wk-col-done { width:42px; } .wk-col-weight { width:72px; } .wk-col-e1rm { width:78px; } .wk-col-reps { width:48px; }
+.wk-col-best { width:96px; } .wk-col-last { width:56px; } .wk-col-count { width:52px; }
+.wk-col-date { width:64px; } .wk-col-volume { width:92px; }
+.wk-set-comment { overflow-wrap:anywhere; }
+.wk-ex-toolbar { flex-wrap:wrap; margin:0; }
+.wk-set-list span span { white-space:nowrap; }
+.wk-more { margin:0; padding:10px 16px 14px; font-size:13px; } .wk-more a { color:var(--blue-strong); font-weight:650; text-decoration:none; }
 .wk-archived summary { cursor:pointer; color:var(--muted); font-size:12px; }
 @media (max-width:900px) { .wk-layout,.wk-layout-exercises { grid-template-columns:1fr; } }
 @media (prefers-reduced-motion:reduce) { .wk-day,.wk-bars i { transition:none; } }

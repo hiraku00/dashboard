@@ -3,7 +3,7 @@ import type { StatsModel } from "./lib/queries/workouts";
 import { durationLabel, fromKg, md, shiftDay, volumeLabel, weekStart } from "./lib/workout-format";
 import { CATEGORY_ORDER } from "./lib/workout-model";
 
-/** 推移タブ(サーバーで描く)。数字の札は「主数値＋前の期間」の2行だけ。期間は ?range=month|quarter|year */
+/** 推移タブ(サーバーで描く)。数字の札は「主数値＋前の期間」の2行だけ。期間は ?range=month|quarter|year、1回ごと/週ごとは ?by=week */
 
 export const WORKOUT_RANGES = [
   { value: "month", label: "1か月", days: 30 },
@@ -18,7 +18,7 @@ function Stat({ label, value, previous }: { label: string; value: string; previo
   return <div className="ms-stat"><span>{label}</span><strong>{value}</strong><small>前の期間 {previous}</small></div>;
 }
 
-export function StatsView({ model, range }: { model: StatsModel; range: WorkoutRange }) {
+export function StatsView({ model, range, weekly }: { model: StatsModel; range: WorkoutRange; weekly: boolean }) {
   const unit = model.meta.app.weightUnit;
   const { workouts, previous } = model;
   const volume = (list: typeof workouts) => list.reduce((sum, workout) => sum + workout.volumeKg, 0);
@@ -27,10 +27,26 @@ export function StatsView({ model, range }: { model: StatsModel; range: WorkoutR
   const beforeAvg = averageTraining(previous);
 
   const perWorkout: Point[] = workouts.map((workout) => ({ day: workout.day, value: fromKg(workout.volumeKg, unit) }));
-  const weekly = new Map<string, number>();
-  for (const workout of workouts) weekly.set(weekStart(workout.day), (weekly.get(weekStart(workout.day)) ?? 0) + 1);
+  const weekCount = new Map<string, number>();
+  const weekVolume = new Map<string, number>();
+  for (const workout of workouts) {
+    const week = weekStart(workout.day);
+    weekCount.set(week, (weekCount.get(week) ?? 0) + 1);
+    weekVolume.set(week, (weekVolume.get(week) ?? 0) + workout.volumeKg);
+  }
   const weeks: Point[] = [];
-  for (let week = weekStart(model.from); week <= model.to; week = shiftDay(week, 7)) weeks.push({ day: week, value: weekly.get(week) ?? 0 });
+  const volumeWeeks: Point[] = [];
+  for (let week = weekStart(model.from); week <= model.to; week = shiftDay(week, 7)) {
+    weeks.push({ day: week, value: weekCount.get(week) ?? 0 });
+    volumeWeeks.push({ day: week, value: fromKg(weekVolume.get(week) ?? 0, unit) });
+  }
+  const href = (next: { range?: WorkoutRange; weekly?: boolean }) => {
+    const query = new URLSearchParams({ tab: "stats" });
+    const nextRange = next.range ?? range;
+    if (nextRange !== "quarter") query.set("range", nextRange);
+    if (next.weekly ?? weekly) query.set("by", "week");
+    return `/workouts?${query}`;
+  };
   const sets = new Map(model.categorySets.map((entry) => [entry.category, entry.sets]));
   const categories = [...CATEGORY_ORDER, ...model.categorySets.map((entry) => entry.category).filter((category) => !CATEGORY_ORDER.includes(category))];
   const top = Math.max(1, ...categories.map((category) => sets.get(category) ?? 0));
@@ -40,8 +56,12 @@ export function StatsView({ model, range }: { model: StatsModel; range: WorkoutR
       <div className="page-toolbar dr-toolbar">
         <nav className="mb-segment hl-range" aria-label="期間">
           {WORKOUT_RANGES.map((entry) => (
-            <a key={entry.value} href={entry.value === "quarter" ? "/workouts?tab=stats" : `/workouts?tab=stats&range=${entry.value}`} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
+            <a key={entry.value} href={href({ range: entry.value })} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
           ))}
+        </nav>
+        <nav className="mb-segment hl-range" aria-label="まとめ方">
+          <a href={href({ weekly: false })} className={weekly ? undefined : "is-current"} aria-current={weekly ? undefined : "page"}>1回ごと</a>
+          <a href={href({ weekly: true })} className={weekly ? "is-current" : undefined} aria-current={weekly ? "page" : undefined}>週ごと</a>
         </nav>
         <p className="hl-received">{md(model.from)}〜{md(model.to)}</p>
       </div>
@@ -56,7 +76,7 @@ export function StatsView({ model, range }: { model: StatsModel; range: WorkoutR
             <div className="ms-stat"><span>自己ベスト更新</span><strong>{new Set(model.bests.map((best) => best.exerciseKey)).size}種目</strong><small>{model.bests.length}回</small></div>
           </section>
           <div className="hl-grid">
-            <ChartPanel title="総ボリューム" note={`1回ごと（${unit}）`} points={perWorkout} digits={0} unit={` ${unit}`} kind="bar" />
+            <ChartPanel title="総ボリューム" note={`${weekly ? "週ごとの合計（月曜はじまり）" : "1回ごと"}（${unit}）`} points={weekly ? volumeWeeks : perWorkout} digits={0} unit={` ${unit}`} kind="bar" />
             <ChartPanel title="週ごとの回数" note="月曜はじまり" points={weeks} digits={0} unit="回" kind="bar" />
           </div>
           <section className="asset-panel dr-panel">
