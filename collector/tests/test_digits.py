@@ -219,3 +219,36 @@ def test_a_row_that_cannot_be_read_anywhere_keeps_the_first_attempts_record():
     blank = RowScreen(FIX / "r64_c29.png")
     blank.arr = np.zeros_like(blank.arr) + 0x2D
     assert P.read_counts(blank, 14.0) is None and digits.UNREADABLE == []     # 数字の塊が無い(読める数字が無い)なら、記録するものも無い
+
+
+# ---------- 一覧の上端で上が切れた数字 ----------
+def test_a_digit_clipped_by_the_top_of_the_list_is_read():
+    """実機(2026-12-06): 一覧の上端(LIST_TOP)にかかった数の行の「1」が、上の1px を欠いて18pxになり、毎回「読めなかった数字」に
+    なっていた(fixtures/clipped_top_1.png は、そのとき切り出した画素そのもの。cy=78pt、見える範囲は画像の2行目から)。"""
+    img = np.asarray(Image.open(Path(__file__).parent / "fixtures" / "clipped_top_1.png").convert("RGB"))
+    assert digits.read_number(img, 2.0) is None                       # 切れていると知らなければ、今までどおり読まない
+    assert digits.read_number(img, 2.0, clip_top=2) == 1
+    assert "高さ" not in digits.diagnose(img, 2.0, clip_top=2)["reason"]
+
+
+def test_every_digit_clipped_up_to_the_limit_is_read_without_confusion():
+    for k, ts in digits.templates(2).items():
+        for t in ts:
+            for rows in range(1, digits.MAX_CLIPPED_ROWS + 1):
+                cands = digits.glyph_candidates(t[rows:].astype(np.uint8), digits.templates(2), clipped=True)
+                assert cands[0][1] == k
+                assert len(cands) == 1 or cands[1][0] - cands[0][0] >= digits.MIN_MARGIN
+
+
+def test_a_short_glyph_away_from_the_top_edge_is_still_rejected():
+    img = _shorter(_render("1"))                                      # 上端に接していない(切れたのではない)18pxの塊
+    assert digits.read_number(img, 2.0, clip_top=1) is None
+
+
+def test_clip_top_is_measured_from_the_list_top():
+    from line_openchat import parse
+
+    class S:
+        scale = 2.0
+    assert parse._clip_top(S(), 78.0) == 2          # 切り出しの上端 69pt、見える範囲は 70pt から → 2px
+    assert parse._clip_top(S(), 200.0) == 0
