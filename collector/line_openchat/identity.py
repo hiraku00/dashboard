@@ -18,6 +18,8 @@ _NAME_NOISE = re.compile(r"^[^\w@]+", re.UNICODE)
 BODY_SIM = 0.85            # 本文冒頭がこれ以上似ていれば同じ
 BODY_SIM_STRICT = 0.92     # 作者名が違って見えるときに必要な類似度
 NAME_SIM = 0.5
+EDITED_URL_SIM = 0.95      # 本文が編集されたノートとみなすのに必要な、URLの一致度(OCRの1〜2文字の読み違いは許す)
+EDITED_BODY_SIM = 0.5      # 同じく、本文冒頭の最低限の類似度
 
 
 def norm_name(s: str) -> str:
@@ -120,7 +122,26 @@ def note_score(existing: dict, cand: dict) -> float:
     if (both_exact and month_one_dropped(existing["posted_at"], cand["posted_at"])
             and same_name >= 0.9 and body >= 0.97 and len(norm_text(cand["body_text"])) >= 20):
         return 1.5 + body                          # 6. 「11.11」の頭の「1」の読み落としで、月だけがずれた。作者・本文が同じ長い投稿は同じノート
+    if same_name >= 0.9 and diff <= tol and body >= EDITED_BODY_SIM and same_url(existing["body_text"], cand["body_text"]):
+        return 0.5 + body                          # 7. 投稿者が本文を編集した(放送日時の行を足すなど)。作者・時刻・URLが同じなら同じノート
     return 0.0
+
+
+def same_url(a: str, b: str) -> bool:
+    """2つの本文の最初のURLが、OCRの読み違いを除いて同じか.
+    投稿者があとから本文を編集する(先頭に「12月4日22:30 NHK」を足す、URLの下に放送日時と番組名を足す)と、本文冒頭の類似度が
+    BODY_SIM を下回り、2件目のノートができる(実機で発生: 2026-12-06、もきたん 0.84・パエリア 0.80。古い方は一覧に二度と写らず、
+    「今回は読めなかったノート」として毎回警告された)。本文の類似度だけで緩めると、同じ人が1分違いで出した同じシリーズの
+    別のノート(実台帳: ちきりん、本文 0.61・URL 0.88)をまとめてしまうので、URLのほぼ完全な一致で見分ける。"""
+    from .ledger import extract_url          # ledger が identity を読み込むので、循環を避けて使うときに読む
+    ua, ub = extract_url(a).lower(), extract_url(b).lower()
+    return bool(ua and ub) and SequenceMatcher(None, ua, ub).ratio() >= EDITED_URL_SIM
+
+
+def edited(existing: dict, cand: dict) -> bool:
+    """照合できたノートの本文が、台帳の本文から書き換えられているか(規則7で一致したもの)."""
+    return (len(norm_text(cand["body_text"])) >= 20 and sim(existing["body_text"], cand["body_text"]) < BODY_SIM
+            and same_url(existing["body_text"], cand["body_text"]))
 
 
 def match_note(notes: list[dict], cand: dict) -> dict | None:

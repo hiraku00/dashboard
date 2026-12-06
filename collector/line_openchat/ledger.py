@@ -184,6 +184,11 @@ class Ledger:
         if posted != (note["posted_at"], note["posted_at_precision"]):
             note["posted_at"], note["posted_at_precision"], note["posted_at_raw"] = posted[0], posted[1], obs.posted_raw
             note["pending_upload"] = True
+        if not new and not obs.body_complete and identity.edited(note, obs.as_match_dict()):
+            # 投稿者が本文を編集した: 台帳の全文は古いので捨て、見えている冒頭に置き換える。全文ではない印を付け直すので、
+            # needs_open が次に開いて(もっと見る)編集後の全文を読む
+            note["body_complete"] = False
+            note["body_text"] = ""
         # 本文: 全文を取れているものを優先。無ければ長い方
         if obs.body_complete or (not note["body_complete"] and len(obs.body_text) > len(note["body_text"])):
             if obs.body_text and obs.body_text != note["body_text"]:

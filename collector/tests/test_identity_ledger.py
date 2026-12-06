@@ -304,3 +304,46 @@ def test_same_minute_on_another_day_needs_the_same_body():
     led.upsert_note(nobs(author="cosm", body="10月23日放送 ザ・ライフ 遺贈寄付の回を見ました。とても良かった", at="2026-10-29T00:24:00Z"), NOW)
     led.upsert_note(nobs(author="cosm", body="10月24日放送 クローズアップ現代 住まいの回を見ました。考えさせられた", at="2026-10-30T00:24:00Z"), NOW)
     assert len(led.notes) == 2
+
+
+MOKI_OLD = ("時をかけるテレビ～今こそ見たい！この1本～\n奥羽山系 マタギの世界\nhttps://one.nhk/www.web.nhk/tv/pl/series-tep-WQGK99QWJZ/ep/\nLNE31BKG4Y\n\n"
+            "1987年のマタギを取材した番組。\nマタギがこんなチームプレーだとは知らず驚きました。\nそして当時89歳の金蔵さんのウサギの生け捕りは圧巻。")
+MOKI_EDITED = ("12月4日22:30 NHK\n時をかけるテレビ～今こそ見たい！この1本～\n奥羽山系マタギの世界\n"
+               "https://one.nhk/www.web.nhk/tv/pl/series-tep-WQGK99QWJZ/ep/\nLNE31BKG4Y\n\n1987年のマタギを取材した番組。")
+
+
+def test_a_note_edited_by_its_author_is_not_split_into_two():
+    """実機(2026-12-06、もきたん): 投稿者が本文の先頭に放送日時を足し、本文冒頭の類似度が 0.84 になって2件目ができた."""
+    led = Ledger()
+    a, _ = led.upsert_note(nobs(author="もきたん", body=MOKI_OLD, at="2026-12-04T23:37:00Z", prec="approx_hour", raw="1時間前", comments=0), NOW)
+    assert a["body_complete"]
+    b, new = led.upsert_note(nobs(author="もきたん", body=MOKI_EDITED, at="2026-12-04T23:12:00Z", raw="昨日午前 6:12",
+                                  comments=0, complete=False), NOW)
+    assert not new and b["id"] == a["id"] and len(led.notes) == 1
+    # 台帳の全文は古いので、見えている冒頭に置き換え、次に開いて全文を読み直す
+    assert b["body_text"] == MOKI_EDITED and b["program_title"] == "12月4日22:30 NHK" and not b["body_complete"]
+    assert led.needs_open(b, False, nobs(comments=0)) and b["pending_upload"]
+    assert b["posted_at"] == "2026-12-04T23:12:00Z"
+
+
+def test_an_edited_note_whose_url_was_read_slightly_differently_is_matched():
+    """実機(2026-12-06、パエリア): URLの下に放送日時と番組名が足され(本文 0.80)、URLもOCRで2文字違って読まれた."""
+    old = ("https://www.nhk.jp/g/ts/57615R8kYY/blog/bl/pB78PQRinA/bp/pOqrDBnvkW/\n\n"
+           "リアルタイムで観ました。普段の個別事案よりも広いテーマでしたが、正直かなり古い事案を表層だけさらうような内容でした")
+    edited = ("https://www.nhk.jp/g/ts/57615R8KYY/blog/bl/pB78PQRjnA/bp/pOqrDBnvkW/\n2026年12月5日（土）午後10:00\nNHK\n"
+              "未解決事件 File.20「米軍関係事件～日米地位協定の深層～」\n\nリアルタイムで観ました。")
+    assert identity.sim(old, edited) < identity.BODY_SIM
+    led = Ledger()
+    a, _ = led.upsert_note(nobs(author="パエリア", body=old, at="2026-12-05T14:26:00Z", prec="approx_min", raw="28分前"), NOW)
+    b, new = led.upsert_note(nobs(author="パエリア", body=edited, at="2026-12-05T14:25:00Z", raw="昨日 午後 9:25", complete=False), NOW)
+    assert not new and b["id"] == a["id"] and len(led.notes) == 1
+
+
+def test_same_author_same_series_a_minute_apart_stays_two_notes():
+    """実台帳(ちきりん、2026-11-15): 同じ番組ブログの別の記事を1分違いで投稿。本文 0.61・URL 0.88 で、編集とは見なさない."""
+    led = Ledger()
+    led.upsert_note(nobs(author="ちきりん", body="11月12日 BSNHK 国際報道2026 スポットライトのコーナー\nhttps://www.nhk.jp/g/ts/8M689W8RVX/blog/bl/pOnRLixA1b/bp/pKz3mQ8a",
+                         at="2026-11-15T08:16:00Z", raw="11.15 午後 5:16", badge=True), NOW)
+    led.upsert_note(nobs(author="ちきりん", body="11月10日 BSNHK 国際報道2026 真ん中からちょっと\nhttps://www.nhk.jp/g/ts/8M689W8RVX/blog/bl/pOnRLixA1b/bp/pW7dYt2c",
+                         at="2026-11-15T08:15:00Z", raw="11.15 午後 5:15", badge=True), NOW)
+    assert len(led.notes) == 2
