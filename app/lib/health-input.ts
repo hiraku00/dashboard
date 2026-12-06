@@ -1,0 +1,266 @@
+/** iPhone のショートカットから届くヘルスケアのデータ(POST /api/health/daily、docs/health-shortcut.md)を読み、
+ *  保存する形にする。D1 も cloudflare:workers も使わない(テストと画面から読める)。
+ *
+ *  ショートカットは値を文字列で送ってくることがある("8,123"・"6.1 km"・空文字)。数として読めない値と空は「届いていない」とし、
+ *  保存済みの値を消さない。睡眠は、ヘルスケアの記録(区間と段階)をそのまま受け取り、ここで1晩の形にまとめる。 */
+
+import { todoDate } from "./todo-date";
+
+/** 1日1つの数値で持つ項目。key は D1 の health_daily.metric */
+export const HEALTH_METRICS = [
+  { key: "steps", field: "steps", label: "歩数", unit: "歩", digits: 0, min: 0, max: 200000, kind: "sum" },
+  { key: "distance_km", field: "distanceKm", label: "距離", unit: "km", digits: 1, min: 0, max: 300, kind: "sum" },
+  { key: "active_kcal", field: "activeKcal", label: "消費カロリー(活動)", unit: "kcal", digits: 0, min: 0, max: 20000, kind: "sum" },
+  { key: "resting_hr", field: "restingHr", label: "安静時心拍", unit: "bpm", digits: 0, min: 20, max: 250, kind: "avg" },
+  { key: "hrv", field: "hrv", label: "心拍変動(HRV)", unit: "ms", digits: 0, min: 1, max: 500, kind: "avg" },
+] as const;
+
+export type HealthMetricKey = (typeof HEALTH_METRICS)[number]["key"];
+
+export type HealthDayInput = {
+  day: string;
+  metrics: Partial<Record<HealthMetricKey, number>>;
+  weightKg: number | null;
+  bodyFatPct: number | null;
+};
+
+export type SleepStage = "inBed" | "asleep" | "core" | "deep" | "rem" | "awake";
+
+export type SleepSample = { start: string; end: string; startMs: number; endMs: number; stage: SleepStage };
+
+export type SleepNight = {
+  /** 起きた日(ローカル時刻の日付) */
+  day: string;
+  /** 寝ついた時刻・起きた時刻(ISO、ショートカットが送った時差のまま) */
+  startAt: string;
+  endAt: string;
+  asleepMin: number;
+  inBedMin: number | null;
+  coreMin: number | null;
+  deepMin: number | null;
+  remMin: number | null;
+  awakeMin: number | null;
+};
+
+export type HealthPayload = { days: HealthDayInput[]; nights: SleepNight[]; warnings: string[] };
+
+export const MAX_HEALTH_DAYS = 31;
+export const MAX_SLEEP_SAMPLES = 2000;
+/** 眠りの区間の間がこれ以下なら、同じ1晩とみなす */
+const SLEEP_GAP_MS = 90 * 60 * 1000;
+
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function isHealthDay(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = DAY.exec(value);
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.toISOString().slice(0, 10) === value;
+}
+
+/** "8,123"・"6.1 km"・"18.2%" などから数を読む。読めない・空なら null */
+export function readNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const match = /-?\d+(?:\.\d+)?/.exec(value.replace(/[,，\s]/g, ""));
+  if (!match) return null;
+  const number = Number(match[0]);
+  return Number.isFinite(number) ? number : null;
+}
+
+const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+/** 体脂肪率は、ショートカットが割合(0.182)で渡すことがある。1以下なら百分率に直す */
+export function readBodyFat(value: unknown): number | null {
+  const number = readNumber(value);
+  if (number === null) return null;
+  const pct = number > 0 && number <= 1 ? number * 100 : number;
+  return pct >= 2 && pct <= 70 ? round(pct, 1) : null;
+}
+
+export function readWeight(value: unknown): number | null {
+  const number = readNumber(value);
+  return number !== null && number >= 20 && number <= 300 ? round(number, 1) : null;
+}
+
+/** 睡眠の段階の名前(英語・日本語のどちらの表示でも)を読む。分からなければ null */
+export function readSleepStage(value: unknown): SleepStage | null {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (!text) return null;
+  if (/in ?bed|inbed|ベッド|就寝/.test(text)) return "inBed";
+  if (/awake|覚醒|起き/.test(text)) return "awake";
+  if (/deep|深い/.test(text)) return "deep";
+  if (/rem|レム/.test(text)) return "rem";
+  if (/core|コア|浅い/.test(text)) return "core";
+  if (/asleep|unspecified|睡眠/.test(text)) return "asleep";
+  return null;
+}
+
+const OFFSET = /([+-])(\d{2}):?(\d{2})$/;
+
+/** ISO の時刻を、時差つきのローカル表記にそろえる。時差の無い(Z の)時刻は Asia/Bangkok にする。読めなければ null */
+export function normalizeLocalTime(value: unknown): { iso: string; ms: number } | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
+  const ms = Date.parse(text);
+  if (!Number.isFinite(ms)) return null;
+  if (OFFSET.test(text) && !/Z$/i.test(text)) {
+    const offset = OFFSET.exec(text)!;
+    return { iso: `${text.slice(0, 16)}${offset[1]}${offset[2]}:${offset[3]}`, ms };
+  }
+  // Asia/Bangkok は夏時間が無く、常に +07:00
+  const local = new Date(ms + 7 * 60 * 60 * 1000).toISOString().slice(0, 16);
+  return { iso: `${local}+07:00`, ms };
+}
+
+/** 区間の和(重なりは1回だけ数える)を分で */
+export function unionMinutes(intervals: Array<[number, number]>): number {
+  const sorted = intervals.filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let current: [number, number] | null = null;
+  for (const [start, end] of sorted) {
+    if (current && start <= current[1]) current[1] = Math.max(current[1], end);
+    else {
+      if (current) total += current[1] - current[0];
+      current = [start, end];
+    }
+  }
+  if (current) total += current[1] - current[0];
+  return Math.round(total / 60000);
+}
+
+const ASLEEP: SleepStage[] = ["asleep", "core", "deep", "rem"];
+
+/** 睡眠の記録を、起きた日ごとの1晩にまとめる。眠りの区間を間が90分以内でつなぎ、起きた日ごとにいちばん長いまとまりを、その日の睡眠とする。
+ *  段階ごとの分は、そのまとまりの中の区間の和(Apple Watch と iPhone の記録が重なっても二重に数えない)。 */
+export function buildSleepNights(samples: SleepSample[]): SleepNight[] {
+  const asleep = samples.filter((sample) => ASLEEP.includes(sample.stage)).sort((a, b) => a.startMs - b.startMs);
+  const clusters: SleepSample[][] = [];
+  for (const sample of asleep) {
+    const last = clusters[clusters.length - 1];
+    const lastEnd = last ? Math.max(...last.map((entry) => entry.endMs)) : -Infinity;
+    if (last && sample.startMs - lastEnd <= SLEEP_GAP_MS) last.push(sample);
+    else clusters.push([sample]);
+  }
+  const byDay = new Map<string, { cluster: SleepSample[]; startMs: number; endMs: number; minutes: number }>();
+  for (const cluster of clusters) {
+    const startMs = Math.min(...cluster.map((entry) => entry.startMs));
+    const endSample = cluster.reduce((latest, entry) => (entry.endMs > latest.endMs ? entry : latest));
+    const minutes = unionMinutes(cluster.map((entry) => [entry.startMs, entry.endMs]));
+    const day = endSample.end.slice(0, 10);
+    const current = byDay.get(day);
+    if (!current || minutes > current.minutes) byDay.set(day, { cluster, startMs, endMs: endSample.endMs, minutes });
+  }
+  const nights: SleepNight[] = [];
+  for (const [day, { cluster, startMs, endMs, minutes }] of byDay) {
+    const startSample = cluster.find((entry) => entry.startMs === startMs)!;
+    const endSample = cluster.find((entry) => entry.endMs === endMs)!;
+    const stageMinutes = (stage: SleepStage) => {
+      const parts = cluster.filter((entry) => entry.stage === stage);
+      return parts.length ? unionMinutes(parts.map((entry) => [entry.startMs, entry.endMs])) : null;
+    };
+    const within = (stage: SleepStage) => {
+      const parts = samples.filter((entry) => entry.stage === stage && entry.endMs > startMs && entry.startMs < endMs);
+      return parts.length ? parts.map((entry): [number, number] => [entry.startMs, entry.endMs]) : null;
+    };
+    const awake = within("awake");
+    const awakeClipped = awake?.map(([start, end]): [number, number] => [Math.max(start, startMs), Math.min(end, endMs)]);
+    const inBed = samples.filter((entry) => entry.stage === "inBed" && entry.endMs > startMs && entry.startMs < endMs);
+    nights.push({
+      day,
+      startAt: startSample.start,
+      endAt: endSample.end,
+      asleepMin: minutes,
+      inBedMin: inBed.length ? unionMinutes(inBed.map((entry) => [entry.startMs, entry.endMs])) : null,
+      coreMin: stageMinutes("core"),
+      deepMin: stageMinutes("deep"),
+      remMin: stageMinutes("rem"),
+      awakeMin: awakeClipped ? unionMinutes(awakeClipped) : null,
+    });
+  }
+  return nights.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+type RawBody = { days?: unknown; sleep?: unknown; sleepFrom?: unknown };
+
+/** 本文を読む。形が違えば error。1件の読めない値は warnings に書いて、その値だけ捨てる */
+export function parseHealthPayload(body: unknown, now = new Date()): { ok: true; payload: HealthPayload } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "本文はJSONのオブジェクトにしてください。" };
+  const raw = body as RawBody;
+  const warnings: string[] = [];
+  const rawDays = raw.days === undefined ? [] : raw.days;
+  if (!Array.isArray(rawDays)) return { ok: false, error: "daysは配列にしてください。" };
+  if (rawDays.length > MAX_HEALTH_DAYS) return { ok: false, error: `daysは${MAX_HEALTH_DAYS}日分までです。` };
+  const rawSleep = raw.sleep === undefined || raw.sleep === "" ? [] : raw.sleep;
+  if (!Array.isArray(rawSleep)) return { ok: false, error: "sleepは配列にしてください。" };
+  if (rawSleep.length > MAX_SLEEP_SAMPLES) return { ok: false, error: `sleepは${MAX_SLEEP_SAMPLES}件までです。` };
+  const latest = shiftDay(todoDate(now), 1);
+
+  const days: HealthDayInput[] = [];
+  for (const entry of rawDays) {
+    const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    if (!isHealthDay(row.day)) {
+      warnings.push(`日付の読めない行を飛ばしました: ${JSON.stringify(row.day ?? null)}`);
+      continue;
+    }
+    if (row.day > latest) {
+      warnings.push(`${row.day} は先の日付なので飛ばしました。`);
+      continue;
+    }
+    const metrics: HealthDayInput["metrics"] = {};
+    for (const metric of HEALTH_METRICS) {
+      const value = row[metric.field];
+      if (value === undefined || value === null || value === "") continue;
+      const number = readNumber(value);
+      if (number === null || number < metric.min || number > metric.max) {
+        warnings.push(`${row.day} の${metric.label}(${JSON.stringify(value)})は読めないか範囲外なので飛ばしました。`);
+        continue;
+      }
+      metrics[metric.key] = round(number, metric.digits === 0 && metric.kind === "sum" ? 0 : 2);
+    }
+    const weightKg = row.weightKg === undefined || row.weightKg === "" ? null : readWeight(row.weightKg);
+    if (row.weightKg !== undefined && row.weightKg !== "" && weightKg === null) warnings.push(`${row.day} の体重(${JSON.stringify(row.weightKg)})は読めないか範囲外なので飛ばしました。`);
+    const bodyFatPct = row.bodyFatPct === undefined || row.bodyFatPct === "" ? null : readBodyFat(row.bodyFatPct);
+    if (row.bodyFatPct !== undefined && row.bodyFatPct !== "" && bodyFatPct === null) warnings.push(`${row.day} の体脂肪率(${JSON.stringify(row.bodyFatPct)})は読めないか範囲外なので飛ばしました。`);
+    days.push({ day: row.day, metrics, weightKg, bodyFatPct });
+  }
+
+  const samples: SleepSample[] = [];
+  const unknownStages = new Set<string>();
+  for (const entry of rawSleep) {
+    const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const start = normalizeLocalTime(row.start);
+    const end = normalizeLocalTime(row.end);
+    const stage = readSleepStage(row.stage);
+    if (!stage) {
+      unknownStages.add(String(row.stage ?? ""));
+      continue;
+    }
+    // 長さ0の記録はヘルスケアにときどきある。数える分が無いので、黙って飛ばす
+    if (start && end && end.ms === start.ms) continue;
+    if (!start || !end || end.ms < start.ms || end.ms - start.ms > 24 * 60 * 60 * 1000) {
+      warnings.push(`睡眠の時刻の読めない記録を飛ばしました: ${JSON.stringify(row.start ?? null)}〜${JSON.stringify(row.end ?? null)}`);
+      continue;
+    }
+    samples.push({ start: start.iso, end: end.iso, startMs: start.ms, endMs: end.ms, stage });
+  }
+  if (unknownStages.size) warnings.push(`睡眠の段階の名前が分からない記録を飛ばしました: ${[...unknownStages].map((name) => JSON.stringify(name)).join("、")}`);
+
+  // 送った範囲の最初の晩は、寝ついた時刻が範囲の外にあって途中から始まっていることがある。sleepFrom(無ければ days の最初の日)より前に起きた晩は保存しない
+  const sleepFrom = isHealthDay(raw.sleepFrom) ? raw.sleepFrom : days.length ? days.map((entry) => entry.day).sort()[0] : null;
+  const nights = buildSleepNights(samples).filter((night) => night.day <= latest && (!sleepFrom || night.day >= sleepFrom));
+  return { ok: true, payload: { days, nights, warnings } };
+}
+
+export function shiftDay(day: string, delta: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
+}
+
+export function minutesLabel(minutes: number | null): string {
+  if (minutes === null) return "—";
+  return `${Math.floor(minutes / 60)}時間${String(minutes % 60).padStart(2, "0")}分`;
+}

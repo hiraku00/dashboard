@@ -78,6 +78,12 @@ auto-daily-report の送信スクリプトから呼ぶ。どれもCloudflare Acc
 | `POST /api/daily-report-summaries` | 週次・月次サマリの取り込み。`{ summaries: [{ kind: "week" \| "month", periodStart, periodEnd, markdown }] }`（1リクエスト20件・1件64KBまで。超えたら全体を400）。週は `periodStart` が月曜で `periodEnd` がその6日後、月は `periodStart` が1日で `periodEnd` がその月の末日。sha256をサーバーで計算し、登録済みと同じなら `skipped`（何も書かない）、変わっていれば上書きする（改訂は残さない）。解析はしない。応答は `{ created, updated, skipped, errors, results: [{ kind, periodStart, status, error? }] }`。1件の誤り（kind・期間・空の本文・大きすぎる本文）はその件の `error` にし、全体は200 |
 | `DELETE /api/daily-report-summaries/:kind/:periodStart` | そのサマリを消す。`{ deleted: { kind, periodStart } }`。無ければ404、kindか期間の始まりの形が違えば400 |
 
+## ヘルスケア
+
+| パス | 用途 |
+| --- | --- |
+| `POST /api/health/daily` | iPhone のショートカットからの取り込み。`{ days: [{ day, steps, distanceKm, activeKcal, restingHr, hrv, weightKg, bodyFatPct }], sleep: [{ start, end, stage }], sleepFrom }`（31日分・睡眠の記録2000件まで）。同じ日は置き換え、届いていない項目は消さない。体重・体脂肪率は食事の `body_logs` を置き換える。読めない値はその値だけ捨てて `warnings` に書き、全体は200。詳しくは[ヘルスケアとショートカット](health-shortcut.md) |
+
 ## To Do
 
 | パス | 用途 |

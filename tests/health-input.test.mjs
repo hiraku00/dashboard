@@ -1,0 +1,106 @@
+import { describe, expect, test } from "vitest";
+import { buildSleepNights, normalizeLocalTime, parseHealthPayload, readBodyFat, readNumber, readSleepStage, unionMinutes } from "../app/lib/health-input.ts";
+
+const NOW = new Date("2026-12-06T02:00:00Z"); // バンコクで 12/6 09:00
+const sample = (start, end, stage) => ({ start, end, stage });
+
+describe("values from the shortcut", () => {
+  test("numbers are read from strings with commas and units, empty is missing", () => {
+    expect(readNumber("8,123")).toBe(8123);
+    expect(readNumber("6.12 km")).toBe(6.12);
+    expect(readNumber(42)).toBe(42);
+    expect(readNumber("")).toBe(null);
+    expect(readNumber("abc")).toBe(null);
+  });
+
+  test("body fat given as a fraction becomes a percentage", () => {
+    expect(readBodyFat(0.182)).toBe(18.2);
+    expect(readBodyFat("18.2%")).toBe(18.2);
+    expect(readBodyFat(95)).toBe(null);
+  });
+
+  test("sleep stages are read in English and Japanese", () => {
+    expect(["In Bed", "Asleep", "Core", "Deep", "REM", "Awake"].map(readSleepStage)).toEqual(["inBed", "asleep", "core", "deep", "rem", "awake"]);
+    expect(["ベッド内", "睡眠中", "コア", "深い", "レム", "覚醒中"].map(readSleepStage)).toEqual(["inBed", "asleep", "core", "deep", "rem", "awake"]);
+    expect(readSleepStage("???")).toBe(null);
+  });
+
+  test("times keep their offset; UTC times are shown in Bangkok time", () => {
+    expect(normalizeLocalTime("2026-12-05T23:40:12+07:00")?.iso).toBe("2026-12-05T23:40+07:00");
+    expect(normalizeLocalTime("2026-12-05T16:40:00Z")?.iso).toBe("2026-12-05T23:40+07:00");
+    expect(normalizeLocalTime("yesterday")).toBe(null);
+  });
+
+  test("overlapping intervals are counted once", () => {
+    const t = (hhmm) => Date.parse(`2026-12-05T${hhmm}:00Z`);
+    expect(unionMinutes([[t("00:00"), t("01:00")], [t("00:30"), t("02:00")], [t("03:00"), t("03:10")]])).toBe(130);
+  });
+});
+
+describe("sleep nights", () => {
+  test("a night is attributed to the day you woke up, with stages summed and gaps under 90 minutes joined", () => {
+    const parsed = parseHealthPayload({
+      sleepFrom: "2026-12-05",
+      sleep: [
+        sample("2026-12-05T23:00:00+07:00", "2026-12-06T07:30:00+07:00", "In Bed"),
+        sample("2026-12-05T23:20:00+07:00", "2026-12-06T01:00:00+07:00", "Core"),
+        sample("2026-12-06T01:00:00+07:00", "2026-12-06T02:00:00+07:00", "Deep"),
+        sample("2026-12-06T02:00:00+07:00", "2026-12-06T02:10:00+07:00", "Awake"),
+        sample("2026-12-06T02:10:00+07:00", "2026-12-06T03:00:00+07:00", "REM"),
+        // 1時間の中断のあと、また眠る(同じ晩)
+        sample("2026-12-06T04:00:00+07:00", "2026-12-06T07:00:00+07:00", "Core"),
+        // iPhone の記録が Watch と重なっても二重に数えない
+        sample("2026-12-05T23:30:00+07:00", "2026-12-06T00:30:00+07:00", "Asleep"),
+      ],
+    }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.nights).toEqual([{
+      day: "2026-12-06", startAt: "2026-12-05T23:20+07:00", endAt: "2026-12-06T07:00+07:00",
+      asleepMin: 100 + 60 + 50 + 180, inBedMin: 510, coreMin: 100 + 180, deepMin: 60, remMin: 50, awakeMin: 10,
+    }]);
+  });
+
+  test("a nap is not the night's sleep; the longest block on the day is", () => {
+    const nights = buildSleepNights([
+      { start: "2026-12-05T00:00+07:00", end: "2026-12-05T06:00+07:00", startMs: Date.parse("2026-12-05T00:00+07:00"), endMs: Date.parse("2026-12-05T06:00+07:00"), stage: "asleep" },
+      { start: "2026-12-05T14:00+07:00", end: "2026-12-05T14:30+07:00", startMs: Date.parse("2026-12-05T14:00+07:00"), endMs: Date.parse("2026-12-05T14:30+07:00"), stage: "asleep" },
+    ]);
+    expect(nights).toHaveLength(1);
+    expect(nights[0].asleepMin).toBe(360);
+  });
+
+  test("nights that ended before sleepFrom are dropped (their start may be outside what was sent)", () => {
+    const parsed = parseHealthPayload({
+      days: [{ day: "2026-12-05", steps: 100 }],
+      sleep: [
+        sample("2026-12-04T03:00:00+07:00", "2026-12-04T07:00:00+07:00", "Asleep"),
+        sample("2026-12-04T23:00:00+07:00", "2026-12-05T07:00:00+07:00", "Asleep"),
+      ],
+    }, NOW);
+    expect(parsed.payload.nights.map((night) => night.day)).toEqual(["2026-12-05"]);
+  });
+});
+
+describe("payload", () => {
+  test("days keep only what was sent and readable; bad values become warnings", () => {
+    const parsed = parseHealthPayload({ days: [
+      { day: "2026-12-05", steps: "8,123", distanceKm: "6.1", activeKcal: "", restingHr: 58, hrv: "abc", weightKg: "70.24", bodyFatPct: 0.182 },
+      { day: "2026-13-01", steps: 1 },
+      { day: "2026-12-09", steps: 1 },
+    ] }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.days).toEqual([{ day: "2026-12-05", metrics: { steps: 8123, distance_km: 6.1, resting_hr: 58 }, weightKg: 70.2, bodyFatPct: 18.2 }]);
+    expect(parsed.payload.warnings).toHaveLength(3);
+  });
+
+  test("unknown sleep stages are reported once", () => {
+    const parsed = parseHealthPayload({ sleep: [sample("2026-12-05T23:00:00+07:00", "2026-12-06T06:00:00+07:00", "Zzz"), sample("2026-12-05T23:00:00+07:00", "2026-12-06T06:00:00+07:00", "Zzz")] }, NOW);
+    expect(parsed.payload.warnings).toEqual(['睡眠の段階の名前が分からない記録を飛ばしました: "Zzz"']);
+  });
+
+  test("the wrong shape is refused", () => {
+    expect(parseHealthPayload(null).ok).toBe(false);
+    expect(parseHealthPayload({ days: {} }).ok).toBe(false);
+    expect(parseHealthPayload({ days: Array.from({ length: 32 }, () => ({})) }).ok).toBe(false);
+  });
+});
