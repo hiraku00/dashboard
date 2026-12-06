@@ -17,6 +17,7 @@ describe("usageGroupOf", () => {
     expect(usageGroupOf("morning_pages")).toBe("morningPages");
     for (const table of ["meals", "meal_items", "meal_photos", "meal_analyses", "meal_targets", "food_composition", "body_logs", "my_dishes", "my_menus", "meal_item_images"]) expect(usageGroupOf(table)).toBe("meals");
     for (const table of ["health_daily", "health_sleep"]) expect(usageGroupOf(table)).toBe("health");
+    for (const table of ["workouts", "workout_exercises", "workout_templates", "workout_revisions", "workout_sync_meta"]) expect(usageGroupOf(table)).toBe("workouts");
     expect(usageGroupOf("storage_objects")).toBe("system");
     expect(usageGroupOf("d1_table_usage_daily")).toBe("system");
   });

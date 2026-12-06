@@ -1621,3 +1621,79 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .hl-table { min-width:560px; }
 .hl-table th,.hl-table td { white-space:nowrap; font-variant-numeric:tabular-nums; }
 @media (max-width:760px) { .hl-grid { grid-template-columns:1fr; } .hl-latest { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* 筋トレ(/workouts)。チャートは健康・食事の推移(.ms-*)と同じ部品。docs/workout-log-design.md §8 */
+.wk-layout { display:grid; grid-template-columns:minmax(260px,320px) minmax(0,1fr); gap:16px; align-items:start; }
+.wk-layout-exercises { grid-template-columns:minmax(300px,420px) minmax(0,1fr); }
+.wk-calendar { padding:14px 16px; }
+.wk-month { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.wk-month strong { flex:1; font-size:15px; }
+.wk-month a { display:inline-grid; place-items:center; min-width:32px; min-height:32px; border-radius:8px; color:var(--blue-strong); text-decoration:none; font-weight:700; }
+.wk-month a.wk-today-link { font-size:12px; padding:0 8px; }
+.wk-weekdays,.wk-days { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; text-align:center; }
+.wk-weekdays span { color:var(--muted); font-size:11px; font-weight:650; padding-bottom:4px; }
+.wk-day { position:relative; display:grid; place-items:center; min-height:38px; border-radius:10px; color:var(--ink); font-size:13px; font-variant-numeric:tabular-nums; text-decoration:none; transition:background-color 160ms ease-out; }
+.wk-day:hover { background:var(--blue-soft); }
+.wk-day.is-today { box-shadow:inset 0 0 0 1.5px var(--blue); }
+.wk-day.is-selected { background:var(--blue); color:#fff; }
+.wk-day.has-workout::after { content:""; position:absolute; bottom:5px; width:5px; height:5px; border-radius:50%; background:var(--good); }
+.wk-day.is-selected.has-workout::after { background:#fff; }
+.wk-month-total { margin:10px 0 0; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.wk-day-panel { display:grid; gap:12px; min-width:0; }
+.wk-day-title { margin:0; font-size:17px; }
+.wk-head { align-items:flex-start; gap:12px; }
+.wk-head h2 { display:flex; align-items:center; gap:8px; }
+.wk-live { border-radius:999px; background:var(--blue-soft); color:var(--blue-strong); padding:2px 8px; font-size:11px; font-weight:700; }
+.wk-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.wk-actions .secondary-button { margin:0; min-height:36px; }
+.wk-body { display:grid; gap:14px; padding:4px 16px 16px; }
+.wk-best { margin:0; color:var(--good); font-size:13px; font-weight:700; }
+.wk-note { margin:0; color:var(--muted); font-size:13px; line-height:1.6; }
+.wk-exercise { display:grid; gap:8px; }
+.wk-exercise>header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.wk-exercise h3 { margin:0; font-size:14px; }
+.wk-exercise h3 small { margin-left:8px; color:var(--muted); font-size:11px; font-weight:600; }
+.wk-exercise>header>span { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.wk-sets { min-width:420px; }
+.asset-workspace .asset-table.wk-sets td,.asset-workspace .asset-table.wk-sets th { padding:8px 12px; }
+.wk-sets tr.is-undone td { color:var(--faint); }
+.wk-done { color:var(--good); font-weight:800; }
+.wk-undone { color:var(--faint); font-size:12px; }
+.wk-set-comment { color:var(--muted); font-size:12px; }
+.wk-danger { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-top:6px; border-top:1px solid var(--line); color:var(--muted); font-size:13px; }
+.wk-conflict { margin:0 16px 8px; text-align:left; cursor:pointer; }
+.wk-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+.wk-edit input[type="text"],.wk-edit input[type="number"],.wk-edit input[type="date"],.wk-edit input[type="time"],.wk-edit select,.wk-edit textarea { min-height:38px; width:100%; border:1px solid var(--line-strong); border-radius:9px; background:#fff; color:var(--ink); padding:6px 10px; font:inherit; font-size:14px; }
+.wk-edit input[type="number"] { font-variant-numeric:tabular-nums; text-align:right; }
+.wk-exercise-edit { padding:12px; border:1px solid var(--line); border-radius:12px; }
+.wk-exercise-edit>header { align-items:center; }
+.wk-exercise-edit>header select { max-width:320px; }
+.wk-move { display:flex; gap:6px; }
+.wk-weight-cell { white-space:nowrap; }
+.wk-weight-cell input[type="number"] { width:90px; }
+.wk-check { display:inline-flex; align-items:center; gap:4px; margin-left:8px; font-size:12px; color:var(--muted); }
+.wk-sets-edit input[type="number"] { width:74px; }
+.wk-sets-edit input[type="checkbox"],.wk-check input { width:18px; min-height:18px; accent-color:var(--blue); }
+.wk-add select { max-width:320px; }
+.wk-save { padding-top:4px; }
+.wk-revision { display:grid; gap:6px; padding:12px; border:1px solid var(--line); border-radius:12px; }
+.wk-revision>header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.wk-revision>header span { flex:1; color:var(--muted); font-size:12px; }
+.wk-rev-list { display:grid; gap:4px; margin:0; padding:0; list-style:none; font-size:12px; }
+.wk-rev-list li { display:flex; flex-wrap:wrap; gap:4px 10px; }
+.wk-diff { border-radius:4px; background:rgba(201,138,0,.18); padding:0 4px; }
+.wk-deleted { padding:10px 16px; }
+.wk-deleted summary { cursor:pointer; color:var(--muted); font-size:13px; font-weight:650; }
+.wk-deleted ul { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
+.wk-deleted li { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:13px; }
+.wk-deleted li .secondary-button { margin:0; min-height:34px; }
+.wk-bars { display:grid; gap:8px; margin:0; padding:4px 16px 16px; list-style:none; }
+.wk-bars li { display:grid; grid-template-columns:48px 1fr 36px; align-items:center; gap:10px; font-size:13px; }
+.wk-bars i { display:block; height:10px; min-width:2px; border-radius:5px; background:var(--good); transition:width 160ms ease-out; }
+.wk-bars b { text-align:right; font-variant-numeric:tabular-nums; }
+.wk-ex-table .wk-category th { background:rgba(60,60,67,.045); color:var(--muted); font-size:11px; letter-spacing:.05em; }
+.wk-ex-table a { color:var(--blue-strong); font-weight:650; text-decoration:none; }
+.wk-ex-table tr.is-selected td { background:var(--blue-soft); }
+.wk-archived summary { cursor:pointer; color:var(--muted); font-size:12px; }
+@media (max-width:900px) { .wk-layout,.wk-layout-exercises { grid-template-columns:1fr; } }
+@media (prefers-reduced-motion:reduce) { .wk-day,.wk-bars i { transition:none; } }

@@ -100,6 +100,14 @@ iPhone アプリ（`~/Practice/meal-log`）は専用の Service Token `meal-log-
 npx wrangler secret put ACCESS_APP_CLIENT_IDS
 ```
 
+#### 筋トレアプリ（Workout Log）のトークン
+
+iPhone アプリ Workout Log（`~/Practice/gym-app`）は専用の Service Token `workout-log-ios` を使います（[筋トレ記録の設計](workout-log-design.md) §3）。Zero Trust の Service Tokens で作り（期限は1年）、Access アプリの Service Auth ポリシーに足し、Client ID を Worker の secret に入れます。入れたトークンは `POST /api/workouts/sync` だけを呼べて、ほかのパスはすべて403です。
+
+```bash
+npx wrangler secret put ACCESS_WORKOUT_CLIENT_IDS
+```
+
 secret が無いと、このトークンは collector 用のトークンと同じ範囲を呼べます。`ACCESS_TEAM_DOMAIN`・`ACCESS_AUD` が無いと、パスの制限は働きません。端末を失くしたときは Zero Trust でトークンを失効させます。
 
 #### ヘルスケアのショートカットのトークン

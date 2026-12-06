@@ -84,6 +84,20 @@ auto-daily-report の送信スクリプトから呼ぶ。どれもCloudflare Acc
 | --- | --- |
 | `POST /api/health/daily` | iPhone のショートカットからの取り込み。`{ series: { steps: ["日付|値", ...], ... }, days: [{ day, steps, distanceKm, activeKcal, restingHr, hrv, weightKg, bodyFatPct }], sleep: [{ start, end, stage }], sleepFrom }`（`series` はショートカットが作る行、`days` は日ごとの辞書で、どちらでもよい。31日分・睡眠の記録2000件まで）。同じ日は置き換え、届いていない項目は消さない。体重・体脂肪率は食事の `body_logs` を置き換える。読めない値はその値だけ捨てて `warnings` に書き、全体は200。詳しくは[ヘルスケアとショートカット](health-shortcut.md) |
 
+## 筋トレ（/api/workouts）
+
+iPhone アプリ Workout Log との同期と、Web の保存。設計は [workout-log-design.md](workout-log-design.md)。
+
+| パス | 用途 |
+| --- | --- |
+| `POST /api/workouts/sync` | アプリとの同期（アプリ専用の Service Token はここだけ呼べる）。`{ cursor, app: { version, weightUnit, oneRMFormula }, templates: [...], upserts: [{ baseRev, workout }], deletes: [{ id, baseRev }] }` → `{ accepted: [{ id, rev }], conflicts: [{ id, rev, workout, deleted }], changes: [{ id, rev, workout }], deleted: [{ id, rev }], cursor, more }`。`upserts` は20件まで（超えたら413）。`baseRev` が今の `rev` と同じなら書いて `rev + 1`、内容が同じなら何もしない、違えば `conflicts`（Web の内容を返し、アプリの内容は控えに残す）。`cursor` より後に Web で直した・消した分を `changes`・`deleted` で返す（`cursor: 0` は全件。50件ずつで `more: true` ならもう一度送る） |
+| `PUT /api/workouts/:id` | Web で直す。`{ baseRev, day, name, notes, editedStartAt, editedEndAt, exercises: [{ id?, templateId, notes, sets: [{ id?, weightKg, bodyweight, reps, done, completedAt?, comment }] }] }` をまるごと入れ替える（`id` が無ければサーバーが振る）。`baseRev` が違えば409（`code: "stale"`）、トレーニング中は409（`code: "active"`）、知らない種目は400（`code: "template"`）。直す前の内容は控えに残る |
+| `DELETE /api/workouts/:id?baseRev=` | 印だけ付けて消す（`deleted_at`）。トレーニング中・`baseRev` 違いは409 |
+| `POST /api/workouts/:id/restore` | `{ revisionId? }`。無ければ削除を取り消す。あればその控えの内容に戻す（いまの内容も控える） |
+| `GET /api/workouts/:id/revisions` | 控えの一覧（新しい順、20件まで）。理由は `web_edit`・`conflict`・`restore` |
+
+ID は小文字にそろえて保存します（アプリは大文字の UUID を送るので、アプリ側は大文字小文字を区別せずに比べてください）。重さは kg、自重のセットは `weightKg: null, bodyweight: true`。
+
 ## To Do
 
 | パス | 用途 |
