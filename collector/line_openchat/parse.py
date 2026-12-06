@@ -221,12 +221,20 @@ def _read_digits_ocr(screen: Screen, a: float, e: float, cy: float) -> int | Non
 VERIFY_DIGITS_WITH_OCR = os.environ.get("LINE_OPENCHAT_VERIFY_DIGITS") == "1"
 
 
+def _clip_top(screen: Screen, cy: float) -> int:
+    """数字を切り出す範囲(上端 cy-9pt)のうち、一覧の見える範囲(K.LIST_TOP から下)が始まる行(px). 切れていなければ 0.
+    一覧の上端にかかった数の行は、数字の上の部分が描かれず、見本より低い塊になる(実機: 2026-12-06、上端の「1」が
+    19px のうち上の1px を欠いて18pxになり、同期のたびに「読めなかった数字」として記録された)。"""
+    hidden = K.LIST_TOP - (cy - 9)
+    return int(round(hidden * (getattr(screen, "scale", None) or 1))) if hidden > 0 else 0
+
+
 def _template_number(screen: Screen, a: float, e: float, cy: float) -> int | None:
     """範囲 [a, e] を見本と照合して読む. 画素を切り出せない画面(テストの模擬)や、見本の無い倍率では None."""
     pixels = getattr(screen, "pixels", None)
     if pixels is None:
         return None
-    return digits.read_number(pixels(a - 1, cy - 9, e - a + 2.5, 18), getattr(screen, "scale", None))
+    return digits.read_number(pixels(a - 1, cy - 9, e - a + 2.5, 18), getattr(screen, "scale", None), _clip_top(screen, cy))
 
 
 def read_digits(screen: Screen, a: float, e: float, cy: float) -> int | None:
@@ -238,7 +246,8 @@ def read_digits(screen: Screen, a: float, e: float, cy: float) -> int | None:
         if value is None:
             pixels = getattr(screen, "pixels", None)
             if pixels is not None:
-                digits.record_unreadable(pixels(a - 1, cy - 9, e - a + 2.5, 18), getattr(screen, "scale", None), a, cy)
+                digits.record_unreadable(pixels(a - 1, cy - 9, e - a + 2.5, 18), getattr(screen, "scale", None), a, cy,
+                                         _clip_top(screen, cy))
         return value
     digits.STATS["template"] += 1
     if VERIFY_DIGITS_WITH_OCR:

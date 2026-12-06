@@ -21,6 +21,7 @@ MAX_DIFF = 10.0            # 見本との差(明るさの平均の差)がこれ�
 MIN_MARGIN = 8.0           # 2番目に近い読みとの差がこれ以上あること(実測: 14以上)
 MAX_DIGITS_PER_GLYPH = 3   # 1つの塊に接して並ぶ数字の最大数
 GAPS = (-1, 0, 1)          # 接した数字の間隔(px). -1 は1列重なる
+MAX_CLIPPED_ROWS = 4       # 一覧の上端で上が切れた数字を、見本の下の部分と照合して読む上限(px)
 
 # 読み方の記録(1回の同期ぶん). 同期の最後に、見本で読めた数・OCRに戻った数・両者の食い違いをログに出す
 STATS: Counter = Counter()
@@ -79,13 +80,23 @@ def runs(on: np.ndarray, gap: int) -> list[tuple[int, int]]:
 
 def split_glyphs(rgb: np.ndarray) -> list[np.ndarray]:
     """数字の範囲の画素(RGB)を、暗い列で区切った塊ごとに、明るさの配列(上下は字の外枠で詰める)にする."""
+    return [g for _, g in split_glyphs_at(rgb)]
+
+
+def split_glyphs_at(rgb: np.ndarray) -> list[tuple[int, np.ndarray]]:
+    """split_glyphs と同じ塊を、画像の中での上端の行と組にして返す(上が切れた塊を見分けるため)."""
     on = bright(rgb)
     gray = rgb[..., :3].astype(np.float32).mean(axis=2)
     out = []
     for g0, g1 in runs(on.any(axis=0), 1):
         ys = np.where(on[:, g0:g1].any(axis=1))[0]
-        out.append(np.clip(gray[ys[0]: ys[-1] + 1, g0:g1], 0, 255).astype(np.uint8))
+        out.append((int(ys[0]), np.clip(gray[ys[0]: ys[-1] + 1, g0:g1], 0, 255).astype(np.uint8)))
     return out
+
+
+def _clipped(top: int, clip_top: int) -> bool:
+    """塊の上端が、一覧の見える範囲の上端に接している(それより上の部分が描かれていないかもしれない)か."""
+    return clip_top > 0 and abs(top - clip_top) <= 1     # cy の端数で、見える範囲の始まりが1行ずれることを許す
 
 
 # ---------- 照合 ----------
@@ -100,11 +111,13 @@ def _compose(seq: tuple[np.ndarray, ...], gaps: tuple[int, ...], h: int, w: int)
     return canvas
 
 
-def glyph_candidates(glyph: np.ndarray, T: dict[str, list[np.ndarray]]) -> list[tuple[float, str]]:
-    """1つの塊を、見本を並べた読み(1〜3桁)と比べる. 戻り値: (差, 読み) の近い順(同じ読みは最も近いものだけ)."""
+def glyph_candidates(glyph: np.ndarray, T: dict[str, list[np.ndarray]], clipped: bool = False) -> list[tuple[float, str]]:
+    """1つの塊を、見本を並べた読み(1〜3桁)と比べる. 戻り値: (差, 読み) の近い順(同じ読みは最も近いものだけ).
+    clipped=True(一覧の上端で上が切れた塊)なら、見本の上を切った下の部分とも比べる(MAX_CLIPPED_ROWS まで)."""
     g = glyph.astype(np.float32)
     h, w = g.shape
-    variants = [(k, t) for k, ts in T.items() for t in ts if t.shape[0] == h]
+    variants = [(k, t if t.shape[0] == h else t[t.shape[0] - h:]) for k, ts in T.items() for t in ts
+                if t.shape[0] == h or (clipped and 0 < t.shape[0] - h <= MAX_CLIPPED_ROWS)]
     best: dict[str, float] = {}
     for n in range(1, MAX_DIGITS_PER_GLYPH + 1):
         for combo in product(variants, repeat=n):
@@ -122,17 +135,18 @@ def glyph_candidates(glyph: np.ndarray, T: dict[str, list[np.ndarray]]) -> list[
     return sorted((d, s) for s, d in best.items())
 
 
-def read_number(rgb: np.ndarray, scale: float | None) -> int | None:
-    """数字だけが写った範囲の画素(RGB)を、見本と照合して読む. 読めなければ None."""
+def read_number(rgb: np.ndarray, scale: float | None, clip_top: int = 0) -> int | None:
+    """数字だけが写った範囲の画素(RGB)を、見本と照合して読む. 読めなければ None.
+    clip_top: 画像のうち、一覧の見える範囲が始まる行(それより上は描かれない)。0 なら切れていない。"""
     T = templates_for(scale)
     if T is None or rgb.size == 0:
         return None
-    glyphs = split_glyphs(rgb)
+    glyphs = split_glyphs_at(rgb)
     if not glyphs:
         return None
     text = ""
-    for glyph in glyphs:
-        cands = glyph_candidates(glyph, T)
+    for top, glyph in glyphs:
+        cands = glyph_candidates(glyph, T, _clipped(top, clip_top))
         if not cands or cands[0][0] > MAX_DIFF:
             return None
         if len(cands) > 1 and cands[1][0] - cands[0][0] < MIN_MARGIN:
@@ -142,24 +156,26 @@ def read_number(rgb: np.ndarray, scale: float | None) -> int | None:
 
 
 # ---------- 読めなかった数字の診断 ----------
-def diagnose(rgb: np.ndarray, scale: float | None) -> dict:
+def diagnose(rgb: np.ndarray, scale: float | None, clip_top: int = 0) -> dict:
     """read_number() が None を返した理由を調べる(読めた/読めないの判定は変えない). 読めない原因が
     「見本が無い」「塊が切れない」「高さが見本と違う」「見本との差が大きい」「2番目の候補と近すぎる」のどれかを分ける."""
     T = templates_for(scale)
-    info: dict = {"scale": scale, "shape": list(rgb.shape)}
+    info: dict = {"scale": scale, "shape": list(rgb.shape), "clip_top": clip_top}
     if T is None:
         return {**info, "reason": "見本が無い倍率"}
     if rgb.size == 0:
         return {**info, "reason": "画素が空"}
-    glyphs = split_glyphs(rgb)
+    glyphs = split_glyphs_at(rgb)
     if not glyphs:
         return {**info, "reason": "明るい画素が無く、塊を切り出せない"}
     template_heights = sorted({int(t.shape[0]) for ts in T.values() for t in ts})
     out = []
-    for g in glyphs:
+    for top, g in glyphs:
         h, w = g.shape
-        cands = glyph_candidates(g, T)
-        out.append({"h": int(h), "w": int(w), "height_in_templates": int(h) in template_heights,
+        clipped = _clipped(top, clip_top)
+        cands = glyph_candidates(g, T, clipped)
+        fits = int(h) in template_heights or (clipped and any(0 < th - h <= MAX_CLIPPED_ROWS for th in template_heights))
+        out.append({"h": int(h), "w": int(w), "clipped": clipped, "height_in_templates": fits,
                     "candidates": [(round(d, 2), s) for d, s in cands[:3]]})
     first_bad = next((g for g in out if not g["height_in_templates"] or not g["candidates"]
                       or g["candidates"][0][0] > MAX_DIFF
@@ -177,12 +193,12 @@ def diagnose(rgb: np.ndarray, scale: float | None) -> dict:
     return {**info, "reason": reason, "glyphs": out}
 
 
-def record_unreadable(rgb: np.ndarray, scale: float | None, x: float, cy: float) -> None:
+def record_unreadable(rgb: np.ndarray, scale: float | None, x: float, cy: float, clip_top: int = 0) -> None:
     """見本でもOCRでも読めなかった数字を、診断つきで記録する(同期の最後に dump_unreadable で保存)."""
     if len(UNREADABLE) >= MAX_UNREADABLE_KEPT:
         return
     try:
-        UNREADABLE.append({**diagnose(rgb, scale), "x": round(float(x), 1), "cy": round(float(cy), 1), "label": "", "pixels": np.array(rgb)})
+        UNREADABLE.append({**diagnose(rgb, scale, clip_top), "x": round(float(x), 1), "cy": round(float(cy), 1), "label": "", "pixels": np.array(rgb)})
     except Exception as exc:                         # noqa: BLE001 診断の失敗で、読み取り自体を止めない
         UNREADABLE.append({"reason": f"診断に失敗: {exc}", "x": round(float(x), 1), "cy": round(float(cy), 1), "label": ""})
 
