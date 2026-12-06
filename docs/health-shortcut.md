@@ -97,7 +97,7 @@ secret を入れないと、このトークンは collector 用のトークン�
 }
 ```
 
-- `series`（ショートカットが作る「日付|値」の行）と `days`（日ごとの辞書）は、どちらか一方でも両方でもよい。同じ日は1行に合わせ、同じ項目は `series` が勝つ。日数は31日分、`sleep` は2000件まで。形が違えば400。
+- `lines`（全項目を1つのループで作る「項目名|日付|値」の行。項目名は `Steps`・`Walking + Running Distance`・`Active Energy`・`Resting Heart Rate`・`Heart Rate Variability`・`Weight`・`Body Fat Percentage` のほか、日本語名や上の表のキーでもよい。改行で区切った文字でも配列でもよく、960行まで）、`series`（項目ごとの「日付|値」の行）、`days`（日ごとの辞書）は、どれか1つでも組み合わせてもよい。同じ日は1行に合わせ、同じ項目は `lines`・`series` が `days` に勝つ。日数は120日分、`sleep` は2000件まで。形が違えば400。
 - 数は文字列でもよい（`"8,123"`・`"6.1 km"` も読む）。範囲外や読めない値はその値だけ捨て、`warnings` に書く。先の日付（明日より後）の行も捨てる。
 - 時刻は時差つきの ISO 8601。時差の無い（`Z` の）時刻はバンコク時間に直す。
 - 応答: `{ ok, days, metrics, nights, weights, warnings }`（保存した日数・数値の件数・晩の数・体重の件数）。

@@ -82,7 +82,7 @@ auto-daily-report の送信スクリプトから呼ぶ。どれもCloudflare Acc
 
 | パス | 用途 |
 | --- | --- |
-| `POST /api/health/daily` | iPhone のショートカットからの取り込み。`{ series: { steps: ["日付|値", ...], ... }, days: [{ day, steps, distanceKm, activeKcal, restingHr, hrv, weightKg, bodyFatPct }], sleep: [{ start, end, stage }], sleepFrom }`（`series` はショートカットが作る行、`days` は日ごとの辞書で、どちらでもよい。31日分・睡眠の記録2000件まで）。同じ日は置き換え、届いていない項目は消さない。体重・体脂肪率は食事の `body_logs` を置き換える。読めない値はその値だけ捨てて `warnings` に書き、全体は200。詳しくは[ヘルスケアとショートカット](health-shortcut.md) |
+| `POST /api/health/daily` | iPhone のショートカットからの取り込み。`{ lines: "項目名|日付|値\n...", series: { steps: ["日付|値", ...], ... }, days: [{ day, steps, distanceKm, activeKcal, restingHr, hrv, weightKg, bodyFatPct }], sleep: [{ start, end, stage }], sleepFrom }`（`lines` は全項目を1つのループで作る行、`series` は項目ごとの行、`days` は日ごとの辞書で、どれでも・組み合わせてもよい。120日分・睡眠の記録2000件まで）。同じ日は置き換え、届いていない項目は消さない。体重・体脂肪率は食事の `body_logs` を置き換える。読めない値はその値だけ捨てて `warnings` に書き、全体は200。詳しくは[ヘルスケアとショートカット](health-shortcut.md) |
 
 ## 筋トレ（/api/workouts）
 
