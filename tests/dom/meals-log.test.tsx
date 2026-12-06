@@ -71,7 +71,7 @@ const MEAL = (patch: Partial<MealView> = {}): MealView => ({
   id: "00000000-0000-4000-8000-0000000000a1", eatenAt: "2026-12-01T05:10:00.000Z", day: "2026-12-01", mealType: "lunch", placeKind: "out", placeName: "ร้านป้า", placeUrl: "",
   status: "confirmed", error: "", note: "", updatedAt: "2026-12-01T05:20:00.000Z", photoIds: ["00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b2"],
   items: [{ id: "i1", name: "ガパオライス", nameTh: "", grams: 300, source: "estimate", confidence: 0.8, portionNote: "", per100: { ...per100(150), protein: 6, salt: 1 }, hasExtra: true, ingredients: [], detail: { observations: "", portionBasis: "", alternatives: [], dishRef: "", eatenRatio: 1, cooking: "", flags: [] } }],
-  totals: { ...per100(450), protein: 18, salt: 3 }, notes: { memoApplied: [], assumptions: [], questions: [] }, ...patch,
+  totals: { ...per100(450), protein: 18, salt: 3 }, notes: { memoApplied: [], assumptions: [], questions: [] }, answers: [], ...patch,
 });
 
 test("the day tab shows a radar of five axes with each share of the day's target (the default target when none is set)", () => {
@@ -187,4 +187,32 @@ test("saving sends the time the card was opened, and a newer meal from elsewhere
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
   expect(JSON.parse(String(init.body))).toMatchObject({ confirm: true, baseUpdatedAt: "2026-12-01T06:00:00.000Z" });
+});
+
+test("the questions are answered right on the card with yes / no and a word, and the memo is not in the list", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const meal = MEAL({ status: "ready", note: "カレーの汁は1/4ほど残した。オムレツは卵2個分", notes: { memoApplied: [], assumptions: [], questions: ["ご飯は全部食べましたか?", "肉は鶏肉でしたか?", "ソースは使いましたか?"] } });
+  render(<MealCard meal={meal} recent={[]} onChanged={vi.fn()} />);
+  // 一覧の見出しには、メモの長い文を出さない
+  expect(document.querySelector(".ml-card-title")?.textContent).not.toContain("オムレツ");
+  const panel = screen.getByRole("region", { name: "確かめたいこと" });
+  const send = within(panel).getByRole("button", { name: "答えて解析し直す" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);                                                  // まだ1問も答えていない
+  const [first, second] = within(panel).getAllByRole("group");
+  fireEvent.click(within(first).getByRole("button", { name: "はい" }));
+  fireEvent.click(within(second).getByRole("button", { name: "いいえ" }));
+  fireEvent.change(within(second).getByLabelText("ひとことで答える"), { target: { value: "豚" } });
+  fireEvent.change(within(panel).getByLabelText(/ほかに伝えること/), { target: { value: "ソースは小皿1杯" } });
+  expect(within(first).getByRole("button", { name: "はい" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(send);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(path).toBe(`/api/meals/${meal.id}`);
+  // 答えた問いだけ送る。ほかに伝えることは、メモの終わりに足す
+  expect(JSON.parse(String(init.body))).toEqual({
+    action: "reanalyze",
+    answers: [{ question: "ご飯は全部食べましたか?", answer: "はい" }, { question: "肉は鶏肉でしたか?", answer: "いいえ、豚" }],
+    note: "カレーの汁は1/4ほど残した。オムレツは卵2個分。ソースは小皿1杯",
+  });
 });

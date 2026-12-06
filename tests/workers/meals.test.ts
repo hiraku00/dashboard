@@ -270,6 +270,31 @@ describe("the analysis's grounds and the memo", () => {
     expect((await env.DB.prepare("SELECT note FROM meals WHERE id = ?").bind(body.id).first<{ note: string }>())!.note).toBe("辛め。 ご飯大盛り。半分残した");
     expect((await mealPost(json("POST", { action: "reanalyze", note: 5 }), context(body.id))).status).toBe(400);
   });
+
+  test("answers to the questions are kept apart from the memo, merged by question, and passed to the Mac", async () => {
+    const { body } = await record({ note: "辛め" });
+    await claim();
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO], notes: { questions: ["肉は鶏肉でしたか?", "ご飯は全部食べましたか?"] } }, SERVICE), context(body.id));
+    const first = [{ question: "肉は鶏肉でしたか?", answer: "いいえ" }, { question: "ご飯は全部食べましたか?", answer: " 半分 \n残した " }, { question: "空の答え", answer: "  " }];
+    expect((await mealPost(json("POST", { action: "reanalyze", answers: first }), context(body.id))).status).toBe(200);
+    const row = await env.DB.prepare("SELECT note, analysis_answers FROM meals WHERE id = ?").bind(body.id).first<{ note: string; analysis_answers: string }>();
+    // メモはそのまま。答えは別に持つ(空の答えは捨てる)
+    expect(row!.note).toBe("辛め");
+    const expected = [{ question: "肉は鶏肉でしたか?", answer: "いいえ" }, { question: "ご飯は全部食べましたか?", answer: "半分 残した" }];
+    expect(JSON.parse(row!.analysis_answers)).toEqual(expected);
+    expect((await claim()).find((meal) => meal.id === body.id)!.answers).toEqual(expected);
+    // 次の答えは前の答えに足す(同じ質問は置き換え、後ろへ)。メモも一緒に変えられる
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect((await mealPost(json("POST", { action: "reanalyze", note: "辛め。汁は残した", answers: [{ question: "肉は鶏肉でしたか?", answer: "はい" }] }), context(body.id))).status).toBe(200);
+    const model = (await (await listGet(new Request("http://x/api/meals?date=2026-12-01"))).json()) as Json;
+    const meal = model.meals.find((entry: Json) => entry.id === body.id) as Json;
+    expect(meal.note).toBe("辛め。汁は残した");
+    expect(meal.answers).toEqual([{ question: "ご飯は全部食べましたか?", answer: "半分 残した" }, { question: "肉は鶏肉でしたか?", answer: "はい" }]);
+    // 形の違う答えは断る
+    await analysisPost(json("POST", { status: "ready", items: [GAPAO] }, SERVICE), context(body.id));
+    expect((await mealPost(json("POST", { action: "reanalyze", answers: "はい" }), context(body.id))).status).toBe(400);
+    expect((await mealPost(json("POST", { action: "reanalyze", answers: [{ question: "q", answer: 1 }] }), context(body.id))).status).toBe(400);
+  });
 });
 
 describe("past meals at the same place", () => {

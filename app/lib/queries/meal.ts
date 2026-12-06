@@ -12,7 +12,7 @@ const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
 const MENU_LIMIT = 30;
 const CUSTOM_FOOD_LIMIT = 100;
-const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note, analysis_notes, updated_at";
+const MEAL_COLUMNS = "id, eaten_at, day, meal_type, place_kind, place_name, place_url, status, error, note, analysis_notes, analysis_answers, updated_at";
 
 async function assemble(rows: MealRow[]): Promise<MealView[]> {
   if (!rows.length) return [];

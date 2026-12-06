@@ -1,5 +1,5 @@
 import { ensureSchema } from "@/db";
-import { normalizeItems, normalizeMealFields } from "@/app/lib/meal-input";
+import { normalizeAnswers, normalizeItems, normalizeMealFields } from "@/app/lib/meal-input";
 import { copyMeal, currentMealFields, deleteMeal, keepOnlyPhoto, requeueMeal, saveEdits } from "@/app/lib/meal-store";
 import { route } from "@/app/lib/route";
 
@@ -8,7 +8,8 @@ import { route } from "@/app/lib/route";
  *    品目をまるごと入れ替える(栄養の値と合計は、サーバーが per100 × grams で計算し直す)。confirm: true なら確定。解析中の食事には書けない(409)。
  *  POST { action: "keep_photo", photoId }: 写真を1枚だけ残す(ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は不可)。
  *  POST { action: "copy", eatenAt, mealType }: 確定済みの食事を、別の時刻・食事の種類で複製する(品目・場所を写す。写真・メモは写さない)。確定前は409。
- *  POST { action: "reanalyze", note?: string }: もう一度解析する(解析待ちに戻す)。note があれば、メモを書き換えてから(メモを反映して)解析し直す。
+ *  POST { action: "reanalyze", note?: string, answers?: [{ question, answer }] }: もう一度解析する(解析待ちに戻す)。note があれば、メモを書き換えてから(メモを反映して)解析し直す。
+ *    answers があれば、「確かめたいこと」への答えを前の答えに足してから(同じ質問は置き換えて)解析し直す。答えはメモとは別に持つ。
  *  DELETE: 食事を消す(写真は残る)。 */
 type Context = { params: Promise<{ id: string }> };
 
@@ -49,7 +50,7 @@ export const PUT = route(async (request: Request, { params }: Context) => {
 export const POST = route(async (request: Request, { params }: Context) => {
   const { id } = await params;
   if (!isId(id)) return notFound();
-  const body = await request.json().catch(() => null) as { action?: unknown; note?: unknown; photoId?: unknown } | null;
+  const body = await request.json().catch(() => null) as { action?: unknown; note?: unknown; answers?: unknown; photoId?: unknown } | null;
   if (body?.action === "keep_photo") {
     if (typeof body.photoId !== "string" || !isId(body.photoId)) return Response.json({ error: "photoIdが正しくありません。" }, { status: 400 });
     await ensureSchema({ seed: false });
@@ -74,7 +75,9 @@ export const POST = route(async (request: Request, { params }: Context) => {
   await ensureSchema({ seed: false });
   // メモを渡されたら、空白をまとめて300字までにして、書き換えてから解析し直す(メモを反映させたいとき)
   const note = typeof body.note === "string" ? body.note.replace(/\s+/g, " ").trim().slice(0, 300) : undefined;
-  if (!(await requeueMeal(id, note))) return Response.json({ error: "この食事は、いまは解析し直せません。" }, { status: 409 });
+  const answers = normalizeAnswers(body.answers);
+  if (!answers) return Response.json({ error: "answersは { question, answer } の配列にしてください。" }, { status: 400 });
+  if (!(await requeueMeal(id, note, answers))) return Response.json({ error: "この食事は、いまは解析し直せません。" }, { status: 409 });
   return Response.json({ ok: true, id, status: "pending" });
 });
 
