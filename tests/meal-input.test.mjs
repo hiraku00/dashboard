@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
+import { mergeAnswers, normalizeAnswers, defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
 import { emptyNutrients } from "../app/lib/meal-nutrients.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
@@ -253,5 +253,22 @@ describe("units (adjust by count: 1房 = 20g)", () => {
     ["huge grams", { unitName: "房", unitGrams: 99999 }],
   ])("rejects %s", (_name, unit) => {
     expect(normalizeMenuItems([{ ...BROCCOLI, ...unit }]).ok).toBe(false);
+  });
+});
+
+describe("answers to the analysis's questions", () => {
+  test("answers are trimmed, empty ones dropped, and a wrong shape refused", () => {
+    expect(normalizeAnswers(undefined)).toEqual([]);
+    expect(normalizeAnswers([{ question: " 鶏でしたか? ", answer: "はい" }, { question: "q", answer: "" }])).toEqual([{ question: "鶏でしたか?", answer: "はい" }]);
+    expect(normalizeAnswers("はい")).toBeNull();
+    expect(normalizeAnswers([{ question: "q" }])).toBeNull();
+  });
+
+  test("a newer answer to the same question replaces the older one, and only the latest 12 are kept", () => {
+    const old = [{ question: "a", answer: "はい" }, { question: "b", answer: "いいえ" }];
+    expect(mergeAnswers(old, [{ question: "a", answer: "いいえ" }])).toEqual([{ question: "b", answer: "いいえ" }, { question: "a", answer: "いいえ" }]);
+    const many = Array.from({ length: 15 }, (_, index) => ({ question: `q${index}`, answer: "はい" }));
+    expect(mergeAnswers([], many)).toHaveLength(12);
+    expect(mergeAnswers([], many)[0].question).toBe("q3");
   });
 });

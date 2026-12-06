@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
-import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind } from "./lib/meal-input";
+import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind, type QuestionAnswer } from "./lib/meal-input";
 import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, extraCoverage, itemNutrients, itemTotals, shiftDay, timeLabel, totalsByType, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { MEAL_SHARE, dailyTargets, mealShareTargets } from "./lib/meal-targets";
@@ -558,6 +558,12 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
     if (dirty && !window.confirm("直した品目は、解析のやり直しで置き換わります。メモを反映して解析し直しますか？")) return;
     void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze", note: memo }) }, "解析し直せませんでした。");
   };
+  // 「確かめたいこと」に答えて解析し直す(答えはメモとは別に持つ。ほかに伝えることは、メモの終わりに足す)
+  const answerAndReanalyze = (answers: QuestionAnswer[], extra: string) => {
+    if (dirty && !window.confirm("直した品目は、解析のやり直しで置き換わります。答えを送って解析し直しますか？")) return;
+    const note = extra ? (meal.note.trim() ? `${meal.note.trim().replace(/[。.]$/, "")}。${extra}` : extra).slice(0, 300) : undefined;
+    void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reanalyze", answers, ...(note === undefined ? {} : { note }) }) }, "解析し直せませんでした。");
+  };
   // 食材ごとの品目(マイメニューから記録した食事)だけ、そのままマイメニューに保存できる
   const canSaveAsMenu = meal.status === "confirmed" && meal.items.length > 0 && meal.items.every((item) => item.ingredients.length === 1 && item.ingredients[0].foodCode);
   const saveAsMenu = async () => {
@@ -581,6 +587,8 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
   };
 
   const waiting = meal.status === "pending" || meal.status === "analyzing";
+  // 解析が聞いてきたことは、カードのいちばん上で、その場で答えられるようにする
+  const asking = meal.status === "ready" && meal.notes.questions.length > 0;
   return (
     <article className={`ml-card is-${meal.status}`}>
       <header className="ml-card-head">
@@ -594,7 +602,8 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
         </div>
         <div className="ml-card-title">
           <strong>{showDay ? `${dayLabel(meal.day)} ` : ""}{timeLabel(meal.eatenAt)}{grouped ? "" : ` ${MEAL_TYPE_LABEL[meal.mealType]}`}</strong>
-          <span><PlaceLabel meal={meal} />{meal.note ? `・${meal.note}` : ""}</span>
+          {/* メモ・確かめたことへの答えは解析のための長い文なので、一覧には出さない(「内容を見る・直す」の中で見る) */}
+          <span><PlaceLabel meal={meal} /></span>
           <span className={`ml-status is-${meal.status}`}>{STATUS_LABEL[meal.status]}</span>
         </div>
         <div className="ml-card-kcal">
@@ -604,13 +613,7 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
 
       {waiting ? <p className="dr-note">{meal.status === "pending" ? "Mac の解析を待っています(Mac が起きているとき、数分以内に進みます)。" : "解析しています…"}</p> : null}
       {meal.status === "failed" ? <p className="notice ml-notice is-error" role="alert">{meal.error || "解析できませんでした。"}</p> : null}
-      {meal.status === "ready" && meal.notes.questions.length ? (
-        <div className="ml-questions" role="note">
-          <strong>確かめたいこと</strong>
-          <ul>{meal.notes.questions.map((question) => <li key={question}>{question}</li>)}</ul>
-          <span>答えをメモに書いて「メモを反映して解析し直す」を押してください</span>
-        </div>
-      ) : null}
+      {asking ? <QuestionPanel key={meal.updatedAt} questions={meal.notes.questions} disabled={busy} error={error} onSend={answerAndReanalyze} /> : null}
 
       {editable && !open && items.length ? (
         <ul className="ml-item-lines" aria-label="品目">
@@ -672,7 +675,7 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
                   <button type="button" className="add-button" disabled={busy || !copyAt} onClick={() => void copy()}>この内容で複製する</button>
                 </div>
               ) : null}
-              {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
+              {error && !asking ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
               <div className="ml-actions">
                 <button type="button" className="add-button" disabled={busy || !items.length} onClick={() => void save(true)}>{meal.status === "confirmed" && !dirty ? "確定済み" : "確定する"}</button>
                 {dirty ? <button type="button" className="secondary-button" disabled={busy || !items.length} onClick={() => void save(false)}>確定せずに保存</button> : null}
@@ -724,6 +727,52 @@ function ItemsTable({ items, disabled, onChange, onRemove }: { items: EditItem[]
   );
 }
 
+/* ───────── 確かめたいことへの答え ───────── */
+
+type Choice = "" | "はい" | "いいえ";
+
+/** 解析の「確かめたいこと」に、問いごとに はい・いいえ(と、必要ならひとこと)で答える。ほかに伝えることは任意 */
+function QuestionPanel({ questions, disabled, error, onSend }: { questions: string[]; disabled: boolean; error: string; onSend: (answers: QuestionAnswer[], extra: string) => void }) {
+  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [extra, setExtra] = useState("");
+  const idBase = useId();
+  // ボタンとひとことは両方使える(「いいえ」+「豚」→「いいえ、豚」)
+  const answers = questions
+    .map((question) => ({ question, answer: [choices[question] ?? "", (texts[question] ?? "").trim()].filter(Boolean).join("、") }))
+    .filter((entry) => entry.answer);
+  const send = () => onSend(answers, extra.replace(/\s+/g, " ").trim());
+  return (
+    <section className="ml-questions" aria-label="確かめたいこと">
+      <strong>確かめたいこと</strong>
+      <ol>
+        {questions.map((question, index) => (
+          <li key={question}>
+            <p id={`${idBase}-${index}`}>{question}</p>
+            <div className="ml-answer" role="group" aria-labelledby={`${idBase}-${index}`}>
+              {(["はい", "いいえ"] as const).map((choice) => (
+                <button key={choice} type="button" aria-pressed={choices[question] === choice} disabled={disabled}
+                  onClick={() => setChoices((current) => ({ ...current, [question]: current[question] === choice ? "" : choice }))}>{choice}</button>
+              ))}
+              <input type="text" aria-label="ひとことで答える" placeholder="ひとこと(例: 豚、半分残した)" maxLength={100} value={texts[question] ?? ""} disabled={disabled}
+                onChange={(event) => setTexts((current) => ({ ...current, [question]: event.target.value }))} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <label className="ml-answer-extra">ほかに伝えること(任意。メモに足します)
+        <input type="text" maxLength={150} placeholder="例: ソースは使っていない" value={extra} disabled={disabled} onChange={(event) => setExtra(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && answers.length) send(); }} />
+      </label>
+      {error ? <p className="notice ml-notice is-error" role="alert">{error}</p> : null}
+      <div className="ml-answer-send">
+        <button type="button" className="add-button" disabled={disabled || !answers.length} onClick={send}>答えて解析し直す</button>
+        <small>{answers.length ? `${answers.length}/${questions.length}問に答えました` : "答えた問いだけ送ります"}</small>
+      </div>
+    </section>
+  );
+}
+
 /* ───────── メモの書き方の例と、解析の根拠 ───────── */
 
 /** メモの書き方の例。押すとメモの終わりに足す(同じものは足さない) */
@@ -742,10 +791,11 @@ function MemoExamples({ note, disabled, onChange }: { note: string; disabled?: b
 /** 解析が書いた、メモの反映・置いた前提・料理ごとの量の根拠(「内容を見る」の中) */
 function AnalysisNotes({ meal }: { meal: MealView }) {
   const withBasis = meal.items.filter((item) => item.detail.portionBasis || item.detail.observations || item.detail.alternatives.length);
-  if (!meal.notes.memoApplied.length && !meal.notes.assumptions.length && !withBasis.length) return null;
+  if (!meal.notes.memoApplied.length && !meal.notes.assumptions.length && !withBasis.length && !meal.answers.length) return null;
   return (
     <details className="ml-details ml-basis">
-      <summary>解析の根拠(メモの反映・置いた前提・量の見積もり)</summary>
+      <summary>解析の根拠(メモ・答えの反映・置いた前提・量の見積もり)</summary>
+      {meal.answers.length ? <div><h4>確かめたことへの答え</h4><ul>{meal.answers.map((entry) => <li key={entry.question}>{entry.question} → <strong>{entry.answer}</strong></li>)}</ul></div> : null}
       {meal.note ? (
         <div>
           <h4>メモの反映</h4>

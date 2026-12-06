@@ -33,7 +33,7 @@
 | `GET /api/meals?date=YYYY-MM-DD`          | 食事記録（`/meals`）。その日の食事と、確認が要る食事（解析待ち・解析中・確認待ち・失敗）。栄養は23項目（`app/lib/meal-nutrients.ts`。リン・亜鉛・葉酸・コレステロールは後から足した項目）。`target`（その日に効く目標）と`body`（その日・直近・その日より前の最後の体重。`today`・`latest`・`previous`）も返す。 |
 | `POST /api/meals`                         | 食事を1件記録（multipart。`photo`を1〜4枚=ブラウザで縮小したJPEG（マイメニューからは`menuItems`と`menuId`、履歴・検索からは`pickedItems`（`{kind:"food",foodCode,label,grams}`か`{kind:"past",itemId,grams}`。栄養値はサーバーが読み直す）を付け、写真は任意・解析なしで確定）、`eatenAt`・`mealType`・`placeKind`・`placeName`・`note`）。解析待ちで保存して、すぐ返す。 `clientRequestId`（UUID、任意）が同じ食事があれば、保存せず200 `{ id, day, status, duplicate: true }`（再送用）。 |
 | `PUT /api/meals/:id`                      | 品目をまるごと入れ替え（`confirm: true`で確定）。栄養の値と合計は、サーバーが`per100 × grams`で計算し直す。解析中の食事は409。任意の`baseUpdatedAt`（食事の`updatedAt`）がいまの値と違えば409（`code: "stale"`。ほかの画面で直されたものを上書きしない）。 |
-| `POST /api/meals/:id`                     | `{ action: "reanalyze" }`でもう一度解析する（解析待ちに戻す）。 |
+| `POST /api/meals/:id`                     | `{ action: "reanalyze", note?, answers? }`でもう一度解析する（解析待ちに戻す）。`note` はメモを書き換える。`answers`（`[{ question, answer }]`）は「確かめたいこと」への答えで、メモとは別に前の答えへ足す（同じ問いは置き換え、最大12組）。食事の応答には `answers` が付く。 |
 | `POST /api/meals/:id`                     | `{ action: "copy", eatenAt, mealType }`で、確定済みの食事を別の時刻・食事の種類に複製する（品目・場所を写す。写真・メモは写さない。確定前は409）。 |
 | `POST /api/meals/:id`                     | `{ action: "keep_photo", photoId }`で写真を1枚だけ残す（ほかの写真は、記録と R2 から消す。元には戻せない。解析待ち・解析中は409）。 |
 | `DELETE /api/meals/:id`                   | 食事を消す（論理削除。写真は残る）。 |

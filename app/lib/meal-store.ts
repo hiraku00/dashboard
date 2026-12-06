@@ -3,7 +3,7 @@
 
 import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
-import { EMPTY_DETAIL, MAX_PHOTOS, type AnalysisNotes, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput, type PickedInput } from "./meal-input.ts";
+import { EMPTY_DETAIL, MAX_PHOTOS, mergeAnswers, normalizeAnswers, type AnalysisNotes, type QuestionAnswer, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput, type PickedInput } from "./meal-input.ts";
 import { EXTRA_NUTRIENT_KEYS, NUTRIENT_KEYS, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
@@ -81,6 +81,8 @@ export type PendingMeal = {
   placeKind: string;
   placeName: string;
   note: string;
+  /** 「確かめたいこと」への本人の答え(メモと同じく、写真より優先する事実) */
+  answers: QuestionAnswer[];
   photos: { id: string }[];
   /** 同じ店で、前に確定した品目(解析の手がかり。新しい順) */
   pastItems: { name: string; grams: number }[];
@@ -90,7 +92,7 @@ export type PendingMeal = {
 export async function claimPendingMeals(limit: number): Promise<PendingMeal[]> {
   const now = new Date();
   const stale = new Date(now.getTime() - STALE_CLAIM_MS).toISOString();
-  const rows = (await env.DB.prepare(`SELECT id, eaten_at, meal_type, place_kind, place_name, note FROM meals
+  const rows = (await env.DB.prepare(`SELECT id, eaten_at, meal_type, place_kind, place_name, note, analysis_answers FROM meals
     WHERE deleted_at IS NULL AND (status = 'pending' OR (status = 'analyzing' AND claimed_at < ?))
     ORDER BY eaten_at LIMIT ?`).bind(stale, limit).all<Record<string, unknown>>()).results ?? [];
   const claimed: PendingMeal[] = [];
@@ -108,7 +110,7 @@ export async function claimPendingMeals(limit: number): Promise<PendingMeal[]> {
       : [];
     claimed.push({
       id: String(row.id), eatenAt: String(row.eaten_at), mealType: String(row.meal_type), placeKind: String(row.place_kind),
-      placeName, note: String(row.note ?? ""), photos: photos.map((photo) => ({ id: photo.id })),
+      placeName, note: String(row.note ?? ""), answers: normalizeAnswers(parseAnswers(row.analysis_answers)) ?? [], photos: photos.map((photo) => ({ id: photo.id })),
       pastItems: past.map((item) => ({ name: item.name, grams: Number(item.grams) })),
     });
   }
@@ -194,11 +196,22 @@ export async function saveEdits(id: string, edit: Edit, baseUpdatedAt?: string):
   return "saved";
 }
 
-/** もう一度解析する(解析待ちに戻す。品目は、解析が終わるまで残す)。note を渡すと、メモを書き換えてから解析し直す(メモを反映させたいとき) */
-export async function requeueMeal(id: string, note?: string): Promise<boolean> {
-  const result = await env.DB.prepare(`UPDATE meals SET status = 'pending', error = '', claimed_at = NULL, note = COALESCE(?, note), updated_at = ?
-    WHERE id = ? AND deleted_at IS NULL AND status IN ('failed','ready','confirmed')`).bind(note ?? null, new Date().toISOString(), id).run();
+/** もう一度解析する(解析待ちに戻す。品目は、解析が終わるまで残す)。note を渡すと、メモを書き換えてから解析し直す(メモを反映させたいとき)。
+ *  answers を渡すと、「確かめたいこと」への答えを前の答えに足してから解析し直す(同じ質問は新しい答えで置き換える) */
+export async function requeueMeal(id: string, note?: string, answers?: QuestionAnswer[]): Promise<boolean> {
+  let merged: string | null = null;
+  if (answers?.length) {
+    const row = await env.DB.prepare("SELECT analysis_answers FROM meals WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ analysis_answers: string }>();
+    if (!row) return false;
+    merged = JSON.stringify(mergeAnswers(normalizeAnswers(parseAnswers(row.analysis_answers)) ?? [], answers));
+  }
+  const result = await env.DB.prepare(`UPDATE meals SET status = 'pending', error = '', claimed_at = NULL, note = COALESCE(?, note), analysis_answers = COALESCE(?, analysis_answers), updated_at = ?
+    WHERE id = ? AND deleted_at IS NULL AND status IN ('failed','ready','confirmed')`).bind(note ?? null, merged, new Date().toISOString(), id).run();
   return Boolean(result.meta.changes);
+}
+
+function parseAnswers(value: unknown): unknown {
+  try { return JSON.parse(String(value ?? "[]")); } catch { return null; }
 }
 
 export async function deleteMeal(id: string): Promise<boolean> {

@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -438,7 +438,7 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
       id TEXT PRIMARY KEY, eaten_at TEXT NOT NULL, day TEXT NOT NULL,
       meal_type TEXT NOT NULL CHECK(meal_type IN ('breakfast','lunch','dinner','snack')),
       place_kind TEXT NOT NULL DEFAULT 'home' CHECK(place_kind IN ('home','out')),
-      place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', analysis_notes TEXT NOT NULL DEFAULT '{}', place_lat REAL, place_lng REAL,
+      place_name TEXT NOT NULL DEFAULT '', place_url TEXT NOT NULL DEFAULT '', analysis_notes TEXT NOT NULL DEFAULT '{}', analysis_answers TEXT NOT NULL DEFAULT '[]', place_lat REAL, place_lng REAL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','analyzing','ready','failed','confirmed')),
       error TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', totals TEXT NOT NULL DEFAULT '{}', claimed_at TEXT,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, client_request_id TEXT
@@ -500,6 +500,8 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
     env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS meals_client_request_idx ON meals(client_request_id) WHERE client_request_id IS NOT NULL"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS meal_food_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)"),
   ]);
+  // Schema version 38: 「確かめたいこと」への本人の答え(migrations/0041_meal_analysis_answers.sql)。メモとは別に持ち、解析し直すときに渡す。
+  await env.DB.prepare("ALTER TABLE meals ADD COLUMN analysis_answers TEXT NOT NULL DEFAULT '[]'").run().catch(() => {});
   // Schema version 36: 品目の代表の画像と、名前で写真を探す索引(migrations/0039_meal_item_images.sql)。
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS meal_item_images (

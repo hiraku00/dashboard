@@ -2,7 +2,7 @@
 
 import { EXTRA_NUTRIENT_KEYS, emptyNutrients, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
 import type { TargetRow } from "./meal-targets.ts";
-import { EMPTY_DETAIL, EMPTY_NOTES, normalizeDetail, normalizeNotes, type AnalysisNotes, type Ingredient, type ItemDetail, type ItemSource, type MealType, type PlaceKind } from "./meal-input.ts";
+import { EMPTY_DETAIL, EMPTY_NOTES, normalizeAnswers, normalizeDetail, normalizeNotes, type AnalysisNotes, type QuestionAnswer, type Ingredient, type ItemDetail, type ItemSource, type MealType, type PlaceKind } from "./meal-input.ts";
 
 export type MealStatus = "pending" | "analyzing" | "ready" | "failed" | "confirmed";
 
@@ -48,6 +48,8 @@ export type MealView = {
   totals: Nutrients;
   /** 解析の補足(メモの反映・置いた前提・本人に確かめたいこと) */
   notes: AnalysisNotes;
+  /** 「確かめたいこと」への本人の答え(メモとは別に持ち、解析し直すときに解析へ渡す) */
+  answers: QuestionAnswer[];
 };
 
 /** マイメニューの食材1つ(成分表か自分の食品の、100gあたりの値つき。画面でグラムを変えたとき、その場で計算するため) */
@@ -149,6 +151,7 @@ export function mealFromRows(row: MealRow, photoIds: string[], itemRows: MealRow
     items,
     totals: itemTotals(items),
     notes: normalizeNotes(parseJson(row.analysis_notes)) ?? { ...EMPTY_NOTES },
+    answers: normalizeAnswers(parseJson(row.analysis_answers)) ?? [],
   };
 }
 

@@ -189,6 +189,34 @@ export function normalizeNotes(raw: unknown): AnalysisNotes | null {
   return memoApplied && assumptions && questions ? { memoApplied, assumptions, questions } : null;
 }
 
+/** 「確かめたいこと」への本人の答え(質問と答えの組。次の解析に、メモとは別に渡す) */
+export type QuestionAnswer = { question: string; answer: string };
+
+/** 1食で持つ答えの数の上限(古いものから落とす) */
+export const MAX_ANSWERS = 12;
+
+/** 答えの配列を確かめて整える(質問・答えとも空白をまとめて200字まで。答えの空いた組は捨てる)。形が違えば null */
+export function normalizeAnswers(raw: unknown): QuestionAnswer[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) return null;
+  const result: QuestionAnswer[] = [];
+  for (const entry of raw.slice(0, MAX_ANSWERS * 2)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.question !== "string" || typeof record.answer !== "string") return null;
+    const question = record.question.replace(/\s+/g, " ").trim().slice(0, 200);
+    const answer = record.answer.replace(/\s+/g, " ").trim().slice(0, 200);
+    if (question && answer) result.push({ question, answer });
+  }
+  return result;
+}
+
+/** 前の答えに新しい答えを足す(同じ質問は新しい答えで置き換え、新しいものを後ろに。多ければ古いものから落とす) */
+export function mergeAnswers(previous: QuestionAnswer[], added: QuestionAnswer[]): QuestionAnswer[] {
+  const asked = new Set(added.map((entry) => entry.question));
+  return [...previous.filter((entry) => !asked.has(entry.question)), ...added].slice(-MAX_ANSWERS);
+}
+
 export type MealItemInput = {
   name: string;
   nameTh: string;
