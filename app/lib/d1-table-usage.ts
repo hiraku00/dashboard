@@ -88,9 +88,9 @@ export async function measuredToday(db: D1Database, now = new Date()): Promise<b
 
 /** 使用量画面の「主な保存データ」の行。行ごとに、どのテーブルの容量を足すかを決める。
  *  オプチャはノートとコメントの2行に分け、コメントの表だけをコメントの行に入れる。どれにも当たらない表は「台帳・管理」。 */
-export type UsageGroupKey = "watchList" | "manageAsset" | "manageAssetWallet2" | "textTube" | "openchatNotes" | "openchatComments" | "todoTasks" | "dailyReports" | "morningPages" | "meals" | "health" | "system";
+export type UsageGroupKey = "watchList" | "manageAsset" | "manageAssetWallet2" | "textTube" | "openchatNotes" | "openchatComments" | "todoTasks" | "dailyReports" | "morningPages" | "meals" | "health" | "workouts" | "system";
 
-export const USAGE_GROUP_ORDER: UsageGroupKey[] = ["watchList", "manageAsset", "manageAssetWallet2", "textTube", "openchatNotes", "openchatComments", "todoTasks", "dailyReports", "morningPages", "meals", "health", "system"];
+export const USAGE_GROUP_ORDER: UsageGroupKey[] = ["watchList", "manageAsset", "manageAssetWallet2", "textTube", "openchatNotes", "openchatComments", "todoTasks", "dailyReports", "morningPages", "meals", "health", "workouts", "system"];
 
 export function usageGroupOf(table: string): UsageGroupKey {
   if (table.startsWith(WALLET2_TABLE_PREFIX)) return "manageAssetWallet2";
@@ -107,6 +107,7 @@ export function usageGroupOf(table: string): UsageGroupKey {
   if (table === "meals" || table.startsWith("meal_") || table === "food_composition" || table === "body_logs" || table === "my_dishes" || table === "my_menus") return "meals";
   // ヘルスケア(iPhone のショートカットから届く歩数・睡眠など)。体重(body_logs)は食事の側
   if (table.startsWith("health_")) return "health";
+  if (table.startsWith("workout")) return "workouts";
   return "system";
 }
 

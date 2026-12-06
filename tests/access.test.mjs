@@ -5,7 +5,7 @@ import {
   guardRequest,
   isAccessConfigured,
   readAssertion,
-  readAppClientIds, readHealthClientIds,
+  readAppClientIds, readHealthClientIds, readWorkoutClientIds,
   readConfig,
   requireServiceToken,
   verifyAccessJwt,
@@ -221,6 +221,19 @@ test("the health shortcut's token reaches only the health ingest", async () => {
   // 食事アプリのトークンは、ヘルスケアの受け取りを呼べない
   expect((await guardRequest(await serviceRequest("/api/health/daily", APP_ID), healthEnv))?.status).toBe(403);
   expect((await requireServiceToken(await serviceRequest("/api/meals/pending", HEALTH_ID), healthEnv))?.status).toBe(403);
+});
+
+const WORKOUT_ID = "workout-client-id.access";
+const workoutEnv = { ...appEnv, ACCESS_WORKOUT_CLIENT_IDS: WORKOUT_ID };
+
+test("the workout app's token reaches only the workout sync", async () => {
+  expect(readWorkoutClientIds({ ACCESS_WORKOUT_CLIENT_IDS: " w1 ,w2" })).toEqual(["w1", "w2"]);
+  expect(await guardRequest(await serviceRequest("/api/workouts/sync", WORKOUT_ID), workoutEnv)).toBe(null);
+  for (const path of ["/workouts", "/api/workouts", "/api/workouts/abc", "/api/workouts/syncx", "/api/meals", "/api/health/daily", "/api/todos", "/api/workouts/sync/%2e%2e"]) {
+    expect((await guardRequest(await serviceRequest(path, WORKOUT_ID), workoutEnv))?.status, path).toBe(403);
+  }
+  expect((await guardRequest(await serviceRequest("/api/workouts/sync", APP_ID), workoutEnv))?.status).toBe(403);
+  expect((await requireServiceToken(await serviceRequest("/api/meals/pending", WORKOUT_ID), workoutEnv))?.status).toBe(403);
 });
 
 test("requireServiceToken refuses the app token but not another service token", async () => {

@@ -23,7 +23,7 @@ const meta = (key: HealthMetricKey) => HEALTH_METRICS.find((metric) => metric.ke
 const fmt = (value: number, digits: number) => value.toLocaleString("ja-JP", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const average = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 
-type Point = { day: string; value: number | null };
+export type Point = { day: string; value: number | null };
 
 function tickLabel(value: number, digits: number) {
   return value >= 1000 ? `${fmt(value / 1000, value >= 10000 ? 0 : 1)}k` : fmt(value, digits);
@@ -88,7 +88,7 @@ function LineChart({ points, digits, unit, label }: { points: Point[]; digits: n
   );
 }
 
-function ChartPanel({ title, note, points, digits, unit, kind, format, tick }: { title: string; note: string; points: Point[]; digits: number; unit: string; kind: "bar" | "line"; format?: (value: number) => string; tick?: (value: number) => string }) {
+export function ChartPanel({ title, note, points, digits, unit, kind, format, tick }: { title: string; note: string; points: Point[]; digits: number; unit: string; kind: "bar" | "line"; format?: (value: number) => string; tick?: (value: number) => string }) {
   const known = points.flatMap((point) => (point.value === null ? [] : [point.value]));
   const avg = average(known);
   const show = format ?? ((value: number) => `${fmt(value, digits)}${unit}`);
