@@ -4,6 +4,7 @@
  *  書くのは変わった・新しいページだけを1回の DB.batch にまとめる(1回の呼び出しで50クエリまで、の無料枠に収まる件数。文の数が48を超えないよう、batch を分ける)。 */
 
 import { env } from "cloudflare:workers";
+import { OUTFIT_LAYERS, type Outfit } from "./outfit.ts";
 import { canonicalContent, normalizeMorningPage, type DrinkingInput, type DrinkingOnlyInput, type MorningPageInput } from "./morning-page-input.ts";
 
 /** 1つの batch に入れる文の数(1回の呼び出しで50クエリまで)。1ページは最大5文(本体・習慣の削除・習慣の挿入・ページの無い日の飲酒の削除・手動の飲酒)なので、
@@ -28,6 +29,30 @@ export async function saveManualDrinking(date: string, drinking: DrinkingInput) 
 /** 手で直した飲酒を消し、自動の判定に戻す(DELETE)。消した行があれば true */
 export async function deleteManualDrinking(date: string): Promise<boolean> {
   const result = await env.DB.prepare("DELETE FROM morning_drinking_manual WHERE page_date = ?").bind(date).run();
+  return Boolean(result.meta.changes);
+}
+
+/** 画面で手で直した服装を保存する(PUT /api/morning-pages/outfit/:date)。送られた値と違う段だけを持ち、同じに戻した段の行は消す。
+ *  送られた値(morning_pages)は触らない。ページが無ければ false */
+export async function saveManualOutfit(date: string, outfit: Outfit): Promise<boolean> {
+  const sent = await env.DB.prepare("SELECT outfit_top, outfit_top_brand, outfit_middle, outfit_middle_brand, outfit_bottom, outfit_bottom_brand FROM morning_pages WHERE page_date = ?")
+    .bind(date).first<Record<string, string>>();
+  if (!sent) return false;
+  const now = new Date().toISOString();
+  await env.DB.batch(OUTFIT_LAYERS.map(({ key }) => {
+    const { item, brand } = outfit[key];
+    if (item === sent[`outfit_${key}`] && brand === sent[`outfit_${key}_brand`]) {
+      return env.DB.prepare("DELETE FROM morning_outfit_manual WHERE page_date = ? AND layer = ?").bind(date, key);
+    }
+    return env.DB.prepare(`INSERT INTO morning_outfit_manual (page_date,layer,item,brand,updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(page_date,layer) DO UPDATE SET item=excluded.item,brand=excluded.brand,updated_at=excluded.updated_at`).bind(date, key, item, brand, now);
+  }));
+  return true;
+}
+
+/** 手で直した服装を消し、送られた値に戻す(DELETE) */
+export async function deleteManualOutfit(date: string): Promise<boolean> {
+  const result = await env.DB.prepare("DELETE FROM morning_outfit_manual WHERE page_date = ?").bind(date).run();
   return Boolean(result.meta.changes);
 }
 

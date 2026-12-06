@@ -88,6 +88,13 @@ function list(value: unknown): string[] | undefined {
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
+/** 画面の服装の編集の入力。3段すべてを {item, brand} の文字列で受ける(欠けた段を「消した」と取り違えないため) */
+export function normalizeManualOutfit(value: unknown): Outfit | null {
+  const input = value as Record<string, { item?: unknown; brand?: unknown } | undefined> | null;
+  if (!input || !OUTFIT_LAYERS.every(({ key }) => typeof input[key]?.item === "string" && typeof input[key]?.brand === "string")) return null;
+  return outfitValue(input) ?? null;
+}
+
 /** outfit は {top, middle, bottom} で、各段は {item, brand}(どちらも省略・null は空文字) */
 function outfitValue(value: unknown): Outfit | undefined {
   const outfit = emptyOutfit();

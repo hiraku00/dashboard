@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PortalHeader } from "./portal-nav";
 import { MORNING_RANGES, MORNING_TABS, type CalendarDay, type MorningDay, type MorningPageModel, type MorningRange, type MorningTab, type OutfitItemCount, type TrendPoint } from "./lib/morning-page-model";
-import { OUTFIT_LAYERS, type OutfitLayer } from "./lib/outfit";
+import { OUTFIT_LAYERS, emptyOutfit, type OutfitLayer } from "./lib/outfit";
 import { drinkingState, habitCellState, monthlyOnCounts, withManualDrinking, yearCalendarLayout, type CellState, type DrinkingDay, type HabitStats } from "./lib/morning-habits";
 import type { HabitKey } from "./lib/morning-page-input";
 import { PLACE_GROUPS, classifyPlace, placeGroupLabel, type PlaceGroup } from "./lib/morning-page-places";
 import { weekdayLabel } from "./lib/daily-report-summary";
 import { OutfitTable } from "./outfit-table";
+import { OutfitDialog } from "./morning-outfit-dialog";
 
 /** /morning-page のワークスペース(docs/morning-page-design.md)。日報の画面と同じ作法で、
  *  ヘッダーの下のタブ(概要・内容・場所)で切り口を、ツールバー(月次・年次・全期間と前後)で期間を替える。
@@ -68,6 +69,10 @@ export function MorningPageApp({ model, initialTab }: { model: MorningPageModel;
   const [stats, setStats] = useState(model.habitStats);
   /** 飲酒の編集画面を開いている日 */
   const [editing, setEditing] = useState<string | null>(null);
+  /** 服装の編集画面を開いている日。保存したら、集計も変わるのでサーバーを読み直す */
+  const [outfitEditing, setOutfitEditing] = useState<string | null>(null);
+  const router = useRouter();
+  const outfitDay = model.days.find((day) => day.date === outfitEditing);
   const live = useMemo<MorningPageModel>(() => ({
     ...model,
     habitStats: stats,
@@ -115,12 +120,18 @@ export function MorningPageApp({ model, initialTab }: { model: MorningPageModel;
         <>
           <MorningToolbar model={model} tab={tab} />
           <div hidden={tab !== "summary"}>{hasPages ? <SummaryTab model={live} onOpenDay={openDay} onEditDrinking={setEditing} /> : empty}</div>
-          <div hidden={tab !== "content"}><ContentTab model={model} focus={focus} active={tab === "content"} hasPages={hasPages} empty={empty} /></div>
+          <div hidden={tab !== "content"}><ContentTab model={model} onEditOutfit={setOutfitEditing} focus={focus} active={tab === "content"} hasPages={hasPages} empty={empty} /></div>
           <div hidden={tab !== "place"}>{hasPages ? <PlaceTab model={model} /> : empty}</div>
-          <div hidden={tab !== "outfit"}>{hasPages ? <OutfitTab model={model} onOpenDay={openDay} /> : empty}</div>
+          <div hidden={tab !== "outfit"}>{hasPages ? <OutfitTab model={model} onOpenDay={openDay} onEditOutfit={setOutfitEditing} /> : empty}</div>
           <div hidden={tab !== "habits"}>{hasPages ? <HabitsTab model={live} onEditDrinking={setEditing} /> : empty}</div>
         </>
       )}
+      {outfitDay ? (
+        <OutfitDialog key={outfitDay.date} date={outfitDay.date} title={`${outfitDay.date.slice(0, 4)}/${shortDate(outfitDay.date, outfitDay.weekday)}`}
+          outfit={outfitDay.outfit} manual={Boolean(outfitDay.outfitManual)}
+          itemNames={[...new Set(model.outfit.items.map((item) => item.item).filter(Boolean))]} brandNames={model.outfit.brands.map((item) => item.brand)}
+          onClose={() => setOutfitEditing(null)} onSaved={() => router.refresh()} />
+      ) : null}
       {editing ? <DrinkingDialog key={editing} date={editing} day={stats.drinking.days[editing] ?? null} onClose={() => setEditing(null)} onSaved={(date, manual) => setStats((current) => withManualDrinking(current, date, manual))} /> : null}
     </main>
   );
@@ -428,11 +439,11 @@ function SearchForm({ model }: { model: MorningPageModel }) {
   );
 }
 
-function ContentTab({ model, focus, active, hasPages, empty }: { model: MorningPageModel; focus: string | null; active: boolean; hasPages: boolean; empty: ReactNode }) {
+function ContentTab({ model, focus, active, hasPages, empty, onEditOutfit }: { onEditOutfit: (date: string) => void; model: MorningPageModel; focus: string | null; active: boolean; hasPages: boolean; empty: ReactNode }) {
   return (
     <div className="dr-stack">
       <SearchForm model={model} />
-      {model.search ? <SearchResults model={model} /> : !hasPages ? empty : model.range === "month" ? <MonthDays key={focus ?? ""} model={model} focus={focus} active={active} /> : <MonthIndex model={model} />}
+      {model.search ? <SearchResults model={model} /> : !hasPages ? empty : model.range === "month" ? <MonthDays key={focus ?? ""} onEditOutfit={onEditOutfit} model={model} focus={focus} active={active} /> : <MonthIndex model={model} />}
     </div>
   );
 }
@@ -465,7 +476,7 @@ function SearchResults({ model }: { model: MorningPageModel }) {
 }
 
 /** 月次: その月のページを新しい日から。種類で絞れる(カレンダーで日を押すと key が変わり、絞り込みを「すべて」に戻す) */
-function MonthDays({ model, focus, active }: { model: MorningPageModel; focus: string | null; active: boolean }) {
+function MonthDays({ model, focus, active, onEditOutfit }: { onEditOutfit: (date: string) => void; model: MorningPageModel; focus: string | null; active: boolean }) {
   const [kind, setKind] = useState<Kind | "all">("all");
   const days = useMemo(() => [...model.days].reverse(), [model.days]);
   const counts = Object.fromEntries(KINDS.map((key) => [key, model.days.reduce((sum, day) => sum + day[key].length, 0)])) as Record<Kind, number>;
@@ -486,7 +497,7 @@ function MonthDays({ model, focus, active }: { model: MorningPageModel; focus: s
     >
       {shown.length ? (
         <div className="mp-days">
-          {shown.map((day) => <DayEntry key={day.date} day={day} kind={kind} highlighted={day.date === focus} />)}
+          {shown.map((day) => <DayEntry key={day.date} day={day} kind={kind} highlighted={day.date === focus} onEditOutfit={onEditOutfit} />)}
         </div>
       ) : <p className="dr-empty">この月には、{kind === "all" ? "ページ" : KIND_LABEL[kind]}がありません。</p>}
     </Panel>
@@ -504,7 +515,7 @@ function Items({ title, items }: { title: string; items: string[] }) {
 }
 
 /** 1日分: 時刻・所要時間・文字数・場所、服装、昨日のこと・今日の予定・気がかり */
-function DayEntry({ day, kind, highlighted }: { day: MorningDay; kind: Kind | "all"; highlighted: boolean }) {
+function DayEntry({ day, kind, highlighted, onEditOutfit }: { day: MorningDay; kind: Kind | "all"; highlighted: boolean; onEditOutfit: (date: string) => void }) {
   const hasText = day.yesterday.length + day.plan.length + day.notes.length > 0;
   const show = (key: Kind) => kind === "all" || kind === key;
   return (
@@ -516,7 +527,12 @@ function DayEntry({ day, kind, highlighted }: { day: MorningDay; kind: Kind | "a
         {day.chars !== null ? <span>{day.chars.toLocaleString("ja-JP")}字</span> : null}
         <em><i className={`mp-swatch${groupClass(classifyPlace(day.place))}`} />{day.place || "場所なし"}</em>
       </div>
-      {day.outfit && kind === "all" ? <OutfitTable outfit={day.outfit} className="mp-day-outfit" /> : null}
+      {kind === "all" ? (
+        <div className="mp-day-outfit">
+          {day.outfit ? <OutfitTable outfit={day.outfit} className="" /> : null}
+          <OutfitEditButton day={day} onClick={onEditOutfit} />
+        </div>
+      ) : null}
       <div className="mp-day-body">
         {show("yesterday") ? <Items title={day.source === "report" ? "昨日のこと（PCの外の活動）" : "昨日のこと"} items={day.yesterday} /> : null}
         {show("plan") ? <Items title="今日の予定" items={day.plan} /> : null}
@@ -610,11 +626,20 @@ function Garment({ layer }: { layer: OutfitLayer }) {
   return <>{layer.item || "—"}{layer.brand ? <small className="mp-brand">{layer.brand}</small> : null}</>;
 }
 
+function OutfitEditButton({ day, onClick }: { day: MorningDay; onClick: (date: string) => void }) {
+  return (
+    <button type="button" className="mp-outfit-edit" aria-label={`${shortDate(day.date, day.weekday)}の服装を直す`} onClick={() => onClick(day.date)}>
+      直す{day.outfitManual ? <b className="mp-manual-badge">手</b> : null}
+    </button>
+  );
+}
+
 /** 服装: 月次は日ごとの表、どの期間も段・品名ごと・ブランドごとの着た日数(多い順) */
-function OutfitTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (date: string) => void }) {
+function OutfitTab({ model, onOpenDay, onEditOutfit }: { model: MorningPageModel; onOpenDay: (date: string) => void; onEditOutfit: (date: string) => void }) {
   const { outfit } = model;
   const since = outfit.firstDate ? `服装は${Number(outfit.firstDate.slice(0, 4))}年${Number(outfit.firstDate.slice(5, 7))}月${Number(outfit.firstDate.slice(8, 10))}日から書いています。` : "服装を書いたページはまだありません。";
-  if (!outfit.days) {
+  const days = [...model.days].reverse().filter((day) => day.outfit || day.outfitManual);
+  if (!outfit.days && !days.length) {
     return (
       <div className="dr-stack">
         <section className="asset-panel dr-panel">
@@ -626,7 +651,6 @@ function OutfitTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (
       </div>
     );
   }
-  const days = [...model.days].reverse().filter((day) => day.outfit);
   const items = OUTFIT_LAYERS.flatMap(({ key }) => outfit.items.filter((item) => item.layer === key));
   return (
     <div className="dr-stack">
@@ -634,7 +658,7 @@ function OutfitTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (
         <Panel title="日ごとの服装" sub={`${days.length}日分。新しい日から。日付を押すと、その日の内容へ`}>
           <div className="dr-table-scroll">
             <table className="asset-table mp-outfit-table">
-              <thead><tr><th scope="col">日付</th>{OUTFIT_LAYERS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
+              <thead><tr><th scope="col">日付</th>{OUTFIT_LAYERS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}<th scope="col">編集</th></tr></thead>
               <tbody>
                 {days.map((day) => (
                   <tr key={day.date}>
@@ -651,7 +675,8 @@ function OutfitTab({ model, onOpenDay }: { model: MorningPageModel; onOpenDay: (
                         {shortDate(day.date, day.weekday)}
                       </a>
                     </th>
-                    {OUTFIT_LAYERS.map(({ key }) => <td key={key}><Garment layer={day.outfit![key]} /></td>)}
+                    {OUTFIT_LAYERS.map(({ key }) => <td key={key}><Garment layer={(day.outfit ?? emptyOutfit())[key]} /></td>)}
+                    <td><OutfitEditButton day={day} onClick={onEditOutfit} /></td>
                   </tr>
                 ))}
               </tbody>

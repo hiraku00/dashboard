@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -426,6 +426,11 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   // Schema version 27: 画面で手で直した飲酒日(migrations/0028_morning_drinking_manual.sql)。自動の判定とは別に持ち、画面では優先する。
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS morning_drinking_manual (
     page_date TEXT PRIMARY KEY, status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+  )`).run();
+  // Schema version 37: 画面で手で直した服装(migrations/0040_morning_outfit_manual.sql)。送られた値とは別に持ち、画面では優先する。
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS morning_outfit_manual (
+    page_date TEXT NOT NULL, layer TEXT NOT NULL, item TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+    PRIMARY KEY (page_date, layer)
   )`).run();
   // Schema version 28: 食事記録(migrations/0029_meals.sql、docs/meal-log-design.md)。写真は R2、ここには行だけを置く。
   await env.DB.batch([
