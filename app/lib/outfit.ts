@@ -30,5 +30,14 @@ export function outfitFromRow(row: Record<string, unknown>): Outfit {
   return { top: layer("top"), middle: layer("middle"), bottom: layer("bottom") };
 }
 
-/** SELECT に並べる列 */
-export const OUTFIT_COLUMNS = "outfit_top, outfit_top_brand, outfit_middle, outfit_middle_brand, outfit_bottom, outfit_bottom_brand";
+/** 画面で手で直した段(morning_outfit_manual)があればその値、無ければ送られた値。FROM morning_pages の SELECT の中で使う */
+const effective = (layer: string, field: "item" | "brand") => {
+  const column = field === "item" ? `outfit_${layer}` : `outfit_${layer}_brand`;
+  return `COALESCE((SELECT m.${field} FROM morning_outfit_manual m WHERE m.page_date = morning_pages.page_date AND m.layer = '${layer}'), morning_pages.${column}) AS ${column}`;
+};
+
+/** SELECT に並べる列(手で直した値を反映したもの) */
+export const OUTFIT_COLUMNS = OUTFIT_LAYERS.flatMap(({ key }) => [effective(key, "item"), effective(key, "brand")]).join(", ");
+
+/** 手で直した値を反映した (page_date, outfit_*) の表。集計の FROM に置く */
+export const OUTFIT_SOURCE = `(SELECT page_date, ${OUTFIT_COLUMNS} FROM morning_pages)`;

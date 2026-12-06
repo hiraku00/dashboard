@@ -31,6 +31,8 @@ export type MorningPageRow = {
   chars: number | null;
   /** ヘッダーの「服装」。書いていないページは null */
   outfit: Outfit | null;
+  /** 服装を画面で手で直したページ */
+  outfitManual?: boolean;
   yesterday: string[];
   plan: string[];
   notes: string[];

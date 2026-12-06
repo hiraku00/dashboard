@@ -5,7 +5,7 @@
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
-import { OUTFIT_COLUMNS, hasOutfit, outfitFromRow } from "@/app/lib/outfit";
+import { OUTFIT_COLUMNS, OUTFIT_SOURCE, hasOutfit, outfitFromRow } from "@/app/lib/outfit";
 import type { DrinkingRow, HabitRow } from "@/app/lib/morning-habits";
 import { HABIT_KEYS, type HabitKey } from "@/app/lib/morning-page-input";
 import { concernsFromReflection, type MonthStat, type MorningPageRow, type MorningPageView, type MorningRange, type OutfitBrandCount, type OutfitItemCount, type SearchHit } from "@/app/lib/morning-page-model";
@@ -42,7 +42,7 @@ const OPEN_MONTH = "COALESCE(?1, (SELECT MAX(substr(page_date,1,7)) FROM morning
 
 /** 服装の段ごとの (段, 品名, ブランド, 日付)。SCOPE は期間の条件 */
 const outfitLayers = (scope: string) => (["top", "middle", "bottom"] as const)
-  .map((layer) => `SELECT '${layer}' AS layer, outfit_${layer} AS item, outfit_${layer}_brand AS brand, page_date FROM morning_pages WHERE (outfit_${layer} <> '' OR outfit_${layer}_brand <> '') AND ${scope}`)
+  .map((layer) => `SELECT '${layer}' AS layer, outfit_${layer} AS item, outfit_${layer}_brand AS brand, page_date FROM ${OUTFIT_SOURCE} WHERE (outfit_${layer} <> '' OR outfit_${layer}_brand <> '') AND ${scope}`)
   .join(" UNION ALL ");
 
 /** 期間の条件(?1 は月次の月・年次の年。null なら最新) */
@@ -93,14 +93,14 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
       SUM(chars) AS sum_chars, COUNT(chars) AS n_chars FROM morning_pages GROUP BY month ORDER BY month`),
     db.prepare("SELECT substr(page_date,1,7) AS month, place, COUNT(*) AS pages FROM morning_pages GROUP BY month, place"),
     db.prepare(`SELECT MIN(page_date) AS first, MAX(page_date) AS last,
-      (SELECT MIN(page_date) FROM morning_pages WHERE outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AS first_outfit FROM morning_pages`),
+      (SELECT MIN(page_date) FROM ${OUTFIT_SOURCE} WHERE outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AS first_outfit FROM morning_pages`),
     // 服装: 期間の段・品名ごとの着た日数(ブランドは大文字・小文字を揃えて数える)と、ブランドごとの着た日数。
     // ブランドの表示は、いちばん新しく着た日の書き方(SQLite は MAX() と並べた素の列を、MAX の行から取る)
     db.prepare(`SELECT layer, item, brand, COUNT(*) AS days, MAX(page_date) AS last FROM (${layers})
       GROUP BY layer, item, lower(brand) ORDER BY days DESC, last DESC`).bind(period.anchor),
     db.prepare(`SELECT brand, COUNT(DISTINCT page_date) AS days, MAX(page_date) AS last FROM (${layers}) WHERE brand <> ''
       GROUP BY lower(brand) ORDER BY days DESC, last DESC`).bind(period.anchor),
-    db.prepare(`SELECT COUNT(*) AS days FROM morning_pages WHERE (outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AND ${scope}`).bind(period.anchor),
+    db.prepare(`SELECT COUNT(*) AS days FROM ${OUTFIT_SOURCE} WHERE (outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AND ${scope}`).bind(period.anchor),
     // 習慣(累計の行と、判定できた飲酒日)
     (period.range === "all" ? db.prepare(habitRangeSql("all")) : db.prepare(habitRangeSql(period.range)).bind(period.anchor)),
     // ページの無い日の飲酒も含める(morning_drinking_days は、ページが来たら消えるので、同じ日が両方にはならない)。
@@ -111,7 +111,8 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
       UNION ALL SELECT page_date, status, note, 1 FROM morning_drinking_manual) WHERE ${scope} ORDER BY page_date, manual`).bind(period.anchor),
   ];
   if (withMonth) {
-    statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS}, yesterday, plan, notes, extracted FROM morning_pages
+    statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS},
+      EXISTS (SELECT 1 FROM morning_outfit_manual m WHERE m.page_date = morning_pages.page_date) AS outfit_manual, yesterday, plan, notes, extracted FROM morning_pages
       WHERE substr(page_date,1,7) = ${OPEN_MONTH} ORDER BY page_date`).bind(requestedMonth));
     // 日報 D の予定はページ D、活動と気がかりはページ D+1 に付けるので、月の前日の日報から読む
     statements.push(db.prepare(`SELECT report_date, reflection FROM daily_reports
@@ -145,6 +146,7 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     place: String(row.place ?? ""),
     chars: toNumber(row.chars),
     outfit: hasOutfit(outfitFromRow(row)) ? outfitFromRow(row) : null,
+    outfitManual: Number(row.outfit_manual) === 1,
     yesterday: stringList(row.yesterday),
     plan: stringList(row.plan),
     notes: stringList(row.notes),

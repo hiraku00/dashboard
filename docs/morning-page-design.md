@@ -75,6 +75,10 @@ D1 は1回の `batch` で読む（`app/lib/queries/morning-page.ts`）: 月ご�
 
 どちらの画面も、上・中・下の書いた段だけを1行ずつの表（段・品名・ブランド。`app/outfit-table.tsx`）で出す。1行に並べると、段の区切りとブランドが読み分けにくかったため。
 
+### 服装の手直し
+
+月次の内容タブの各日と、服装タブの日ごとの表の「直す」から、上・中・下の品名とブランドを直せる（`app/morning-outfit-dialog.tsx`、`PUT /api/morning-pages/outfit/:date`）。直した値は送られた値（`morning_pages`）とは別の `morning_outfit_manual`（日付と段ごとに1行、`migrations/0040_morning_outfit_manual.sql`、schema version 37）に持ち、画面・集計・日報ではこちらを優先する。auto-daily-report の送り直しでは消えない。送られた値と同じに戻した段の行は消し、「元の値に戻す」（DELETE）はその日の行をすべて消す。
+
 ### 日報画面の服装
 
 服装はその日の朝に書くので、日報 D の日次表示のヒーローに、ページ D の服装を出す（`app/lib/queries/daily-report.ts` が日次のときだけ `morning_pages` の1行を読む）。6節目の振り返り（D+1 の朝のページ）とは向きが逆。服装を書いていない日は出さない。

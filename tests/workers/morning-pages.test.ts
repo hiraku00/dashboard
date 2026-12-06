@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { ensureSchema } from "@/db";
 import { POST as ingestPost } from "@/app/api/morning-pages/route";
 import { DELETE as manualDelete, PUT as manualPut } from "@/app/api/morning-pages/drinking/[date]/route";
+import { DELETE as outfitDelete, PUT as outfitPut } from "@/app/api/morning-pages/outfit/[date]/route";
 import { buildMorningModel } from "@/app/lib/morning-page-model";
 import { morningPageView } from "@/app/lib/queries/morning-page";
 
@@ -356,5 +357,43 @@ describe("manual drinking", () => {
     ]);
     // manual が真偽値でない件はその件のエラー
     expect((await ingest({ pages: [{ date: "2020-06-04", pageWritten: false, drinking: { status: "yes", manual: "yes" } }] })).body).toMatchObject({ errors: 1 });
+  });
+});
+
+// 画面で手で直した服装(morning_outfit_manual)。送られた値とは別に持ち、画面では優先し、送り直しでは消えない。
+describe("PUT /api/morning-pages/outfit/:date", () => {
+  const DATE = "2021-03-05";
+  const context = (date: string) => ({ params: Promise.resolve({ date }) });
+  const layer = (item: string, brand = "") => ({ item, brand });
+  const put = (date: string, body: unknown) => outfitPut(new Request("http://x/api/morning-pages/outfit/" + date, { method: "PUT", body: JSON.stringify(body) }), context(date));
+  const sent = { top: layer("シャツ", "アルファ"), middle: layer("Tシャツ", "ベータ"), bottom: layer("デニム", "アルファ") };
+  const read = async () => {
+    const view = await morningPageView({ range: "month", anchor: "2021-03" }, "");
+    return { view, row: view.rows.find((row) => row.date === DATE)! };
+  };
+
+  test("overrides the sent value on screen and in totals, survives a resend, and can be reverted", async () => {
+    await ingest({ pages: [page(DATE, { outfit: sent })] });
+    expect((await put(DATE, { ...sent, top: layer("ポロシャツ", "ガンマ"), middle: layer("") })).status).toBe(200);
+
+    const { view, row } = await read();
+    expect(row.outfit).toEqual({ top: layer("ポロシャツ", "ガンマ"), middle: layer(""), bottom: sent.bottom });
+    expect(row.outfitManual).toBe(true);
+    expect(view.outfitBrands.map((brand) => brand.brand).sort()).toEqual(["アルファ", "ガンマ"]);
+    expect(view.outfitItems.map((item) => item.item).sort()).toEqual(["デニム", "ポロシャツ"]);
+
+    // ページの内容を変えて送り直しても、手で直した段は残る
+    await ingest({ pages: [page(DATE, { outfit: sent, notes: ["別の気がかり"] })] });
+    expect((await read()).row.outfit!.top).toEqual(layer("ポロシャツ", "ガンマ"));
+
+    expect((await outfitDelete(new Request("http://x", { method: "DELETE" }), context(DATE))).status).toBe(200);
+    const reverted = (await read()).row;
+    expect(reverted.outfit).toEqual(sent);
+    expect(reverted.outfitManual).toBe(false);
+  });
+
+  test("rejects a partial body and a day without a page", async () => {
+    expect((await put(DATE, { top: layer("シャツ") })).status).toBe(400);
+    expect((await put("2021-03-06", sent)).status).toBe(404);
   });
 });
