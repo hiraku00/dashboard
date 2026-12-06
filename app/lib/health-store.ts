@@ -29,6 +29,7 @@ export async function saveHealth(payload: HealthPayload): Promise<{ metrics: num
         core_min = excluded.core_min, deep_min = excluded.deep_min, rem_min = excluded.rem_min, awake_min = excluded.awake_min, updated_at = excluded.updated_at`)
       .bind(night.day, night.startAt, night.endAt, night.asleepMin, night.inBedMin, night.coreMin, night.deepMin, night.remMin, night.awakeMin, now));
   }
-  if (statements.length) await env.DB.batch(statements);
+  // 過去分をまとめて送ると文が多くなるので、300文ずつに分けて書く
+  for (let at = 0; at < statements.length; at += 300) await env.DB.batch(statements.slice(at, at + 300));
   return { metrics, nights: payload.nights.length, weights };
 }

@@ -101,7 +101,7 @@ describe("payload", () => {
   test("the wrong shape is refused", () => {
     expect(parseHealthPayload(null).ok).toBe(false);
     expect(parseHealthPayload({ days: {} }).ok).toBe(false);
-    expect(parseHealthPayload({ days: Array.from({ length: 32 }, () => ({})) }).ok).toBe(false);
+    expect(parseHealthPayload({ days: Array.from({ length: 121 }, () => ({})) }).ok).toBe(false);
   });
 });
 
@@ -145,6 +145,42 @@ describe("series lines from the shortcut", () => {
   test("a wrong shape is refused", () => {
     expect(parseHealthPayload({ series: [] }, NOW).ok).toBe(false);
     expect(parseHealthPayload({ series: { steps: 5 } }, NOW).ok).toBe(false);
-    expect(parseHealthPayload({ series: { steps: Array.from({ length: 33 }, () => "2026/12/05|1") } }, NOW).ok).toBe(false);
+    expect(parseHealthPayload({ series: { steps: Array.from({ length: 122 }, () => "2026/12/05|1") } }, NOW).ok).toBe(false);
+  });
+});
+
+describe("typed lines (type|date|value) from one loop", () => {
+  test("every item comes in one list, named in English, Japanese or by key", () => {
+    const parsed = parseHealthPayload({
+      lines: [
+        "Steps|Dec 4, 2026 at 7:29 AM|13439",
+        "Walking + Running Distance|Dec 4, 2026 at 7:29 AM|9.84",
+        "Active Energy|Dec 4, 2026 at 7:29 AM|512",
+        "Resting Heart Rate|Dec 4, 2026 at 7:29 AM|58",
+        "Heart Rate Variability|Dec 4, 2026 at 7:29 AM|45",
+        "Weight|Dec 4, 2026 at 7:29 AM|70.2",
+        "Body Fat Percentage|Dec 4, 2026 at 7:29 AM|0.182",
+        "体重|2026/12/05 8:00|70.0",
+        "歩数|2026/12/05 8:00|0",
+        "bodyFatPct|2026/12/05 8:00|18.1",
+      ].join("\n"),
+    }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.warnings).toEqual([]);
+    const byDay = Object.fromEntries(parsed.payload.days.map((day) => [day.day, day]));
+    expect(byDay["2026-12-04"].metrics).toEqual({ steps: 13439, distance_km: 9.84, active_kcal: 512, resting_hr: 58, hrv: 45 });
+    expect(byDay["2026-12-04"].weightKg).toBe(70.2);
+    expect(byDay["2026-12-04"].bodyFatPct).toBe(18.2);
+    expect(byDay["2026-12-05"].metrics).toEqual({});
+    expect(byDay["2026-12-05"].weightKg).toBe(70);
+    expect(byDay["2026-12-05"].bodyFatPct).toBe(18.1);
+  });
+
+  test("unknown types and unreadable lines are reported; a wrong shape is refused", () => {
+    const parsed = parseHealthPayload({ lines: ["Mood|2026/12/05|3", "Steps|nodate|3", "justtext", ""] }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.warnings).toHaveLength(3);
+    expect(parseHealthPayload({ lines: 5 }, NOW).ok).toBe(false);
+    expect(parseHealthPayload({ lines: Array.from({ length: 961 }, () => "Steps|2026/12/05|1") }, NOW).ok).toBe(false);
   });
 });
