@@ -7,12 +7,12 @@ import { todoDate } from "@/app/lib/todo-date";
 type Params = { range?: string | string[] };
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
-// Server Component: 期間(?range=week|month|quarter、既定は1か月)の分を D1 から1回の batch で読み(app/lib/queries/health.ts)、描く。
+// Server Component: 期間(?range=week|month|quarter、既定は1週)の分を D1 から1回の batch で読み(app/lib/queries/health.ts)、描く。
 // データは iPhone のショートカットが1日1回 POST /api/health/daily へ送る(docs/health-shortcut.md)。
 export default async function HealthPage({ searchParams }: { searchParams?: Promise<Params> }) {
   const params = (await searchParams) ?? {};
   const requested = first(params.range);
-  const range: HealthRange = HEALTH_RANGES.some((entry) => entry.value === requested) ? (requested as HealthRange) : "month";
+  const range: HealthRange = HEALTH_RANGES.some((entry) => entry.value === requested) ? (requested as HealthRange) : "week";
   const count = HEALTH_RANGES.find((entry) => entry.value === range)!.days;
   const today = todoDate();
   const from = shiftDay(today, -(count - 1));

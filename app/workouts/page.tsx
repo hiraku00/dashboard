@@ -27,7 +27,7 @@ export default async function WorkoutsPage({ searchParams }: { searchParams?: Pr
   try {
     if (tab === "stats") {
       const requested = first(params.range);
-      const range: WorkoutRange = WORKOUT_RANGES.some((entry) => entry.value === requested) ? (requested as WorkoutRange) : "quarter";
+      const range: WorkoutRange = WORKOUT_RANGES.some((entry) => entry.value === requested) ? (requested as WorkoutRange) : "week";
       const count = WORKOUT_RANGES.find((entry) => entry.value === range)!.days;
       const from = shiftDay(today, -(count - 1));
       loaded = { tab, model: await statsModel(from, today, shiftDay(from, -count)), range };

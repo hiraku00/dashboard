@@ -41,7 +41,7 @@ export function StatsView({ model, range }: { model: StatsModel; range: WorkoutR
       <div className="page-toolbar dr-toolbar">
         <nav className="mb-segment hl-range" aria-label="期間">
           {WORKOUT_RANGES.map((entry) => (
-            <a key={entry.value} href={entry.value === "quarter" ? "/workouts?tab=stats" : `/workouts?tab=stats&range=${entry.value}`} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
+            <a key={entry.value} href={entry.value === "week" ? "/workouts?tab=stats" : `/workouts?tab=stats&range=${entry.value}`} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
           ))}
         </nav>
         <p className="hl-received">{md(model.from)}〜{md(model.to)}</p>

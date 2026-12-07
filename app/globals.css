@@ -1579,7 +1579,7 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .mt-result strong { font-size:26px; font-variant-numeric:tabular-nums; }
 .mt-result small { font-size:13px; }
 .mt-bad { color:var(--danger); }
-.ms-chart svg { display:block; width:100%; height:auto; }
+.ms-chart svg { display:block; width:100%; max-width:480px; height:auto; margin:0 auto; }
 .ms-grid { stroke:var(--line); stroke-width:1; }
 .ms-tick { fill:var(--muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .ms-bar { fill:var(--good); }

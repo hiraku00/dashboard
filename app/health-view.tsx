@@ -184,7 +184,7 @@ export function HealthView({ model, range }: { model: HealthModel; range: Health
       <div className="page-toolbar dr-toolbar">
         <nav className="mb-segment hl-range" aria-label="期間">
           {HEALTH_RANGES.map((entry) => (
-            <a key={entry.value} href={entry.value === "month" ? "/health" : `/health?range=${entry.value}`} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
+            <a key={entry.value} href={entry.value === "week" ? "/health" : `/health?range=${entry.value}`} className={entry.value === range ? "is-current" : undefined} aria-current={entry.value === range ? "page" : undefined}>{entry.label}</a>
           ))}
         </nav>
         <p className="hl-received">{md(model.from)}〜{md(model.to)}{model.lastReceivedAt ? ` ・ 最後に届いた ${new Date(model.lastReceivedAt).toLocaleString("ja-JP", { timeZone: "Asia/Bangkok", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}</p>
