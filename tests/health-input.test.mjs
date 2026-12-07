@@ -184,6 +184,23 @@ describe("typed lines (type|date|value) from one loop", () => {
     expect(byDay["2026-12-05"].metrics.active_kcal).toBe(136);
   });
 
+  test("sleepLines (start|end|stage text rows) become sleep samples", () => {
+    const parsed = parseHealthPayload({
+      sleepLines: [
+        "Dec 4, 2026 at 23:40|Dec 5, 2026 at 1:10|Core",
+        "Dec 5, 2026 at 1:10|Dec 5, 2026 at 2:00|Deep",
+        "Dec 5, 2026 at 2:00|Dec 5, 2026 at 6:30 AM|REM",
+        "garbage",
+      ].join("\n"),
+    }, NOW);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payload.warnings).toHaveLength(1);
+    expect(parsed.payload.nights).toHaveLength(1);
+    expect(parsed.payload.nights[0].day).toBe("2026-12-05");
+    expect(parsed.payload.nights[0].asleepMin).toBe(410);
+    expect(parseHealthPayload({ sleepLines: 5 }, NOW).ok).toBe(false);
+  });
+
   test("unknown types and unreadable lines are reported; a wrong shape is refused", () => {
     const parsed = parseHealthPayload({ lines: ["Mood|2026/12/05|3", "Steps|nodate|3", "justtext", ""] }, NOW);
     expect(parsed.ok).toBe(true);
