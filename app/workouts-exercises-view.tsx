@@ -8,13 +8,14 @@ import { ChartPanel, type Point } from "./health-view";
  *  表は新しい順に10件まで。残りは ?all=1 で全部出す。 */
 
 export const EXERCISE_PERIODS = [
+  { value: "week", label: "1週間", days: 7 },
   { value: "quarter", label: "3か月", days: 91 },
   { value: "half", label: "6か月", days: 182 },
   { value: "year", label: "1年", days: 365 },
   { value: "all", label: "全て", days: null },
 ] as const;
 export type ExercisePeriod = (typeof EXERCISE_PERIODS)[number]["value"];
-export const DEFAULT_EXERCISE_PERIOD: ExercisePeriod = "half";
+export const DEFAULT_EXERCISE_PERIOD: ExercisePeriod = "week";
 const HISTORY_LIMIT = 10;
 
 export type ExerciseView = { period: ExercisePeriod; showAll: boolean };
