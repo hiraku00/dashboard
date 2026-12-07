@@ -20,23 +20,35 @@ const analytics = cache(cloudflareAnalyticsUsage);
 function storageCategoryName(category: string) {
   if (category === "manage-asset/raw") return "Manage Asset 取得原本";
   if (category === "text-tube/videos") return "TextTube 保存済み本文";
+  if (category === "meal-photo") return "食事の写真";
   return category;
+}
+
+/** R2 の表の並び。上の D1 の表と同じく、画面上部のタブの順(TextTube → Manage Asset → 食事)。
+ *  ここに無い種類は最後に、容量の大きい順で並べる。 */
+const R2_CATEGORY_ORDER = ["text-tube/videos", "manage-asset/raw", "meal-photo"];
+function sortR2Categories(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const rank = (row: Record<string, unknown>) => {
+    const index = R2_CATEGORY_ORDER.indexOf(row.category as string);
+    return index === -1 ? R2_CATEGORY_ORDER.length : index;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b) || Number(b.bytes) - Number(a.bytes));
 }
 
 /** 主な保存データの行(D1)。名前は1行に収まる短さにする。records の無い行(台帳など)は件数を持たない。 */
 const D1_ROWS: Array<{ group: UsageGroupKey; name: string; records?: keyof D1BackedUsage["databaseRecords"]; unit?: string }> = [
   { group: "watchList", name: "Watch List", records: "watchList" },
-  { group: "manageAsset", name: "Manage Asset（ウォレット1）", records: "manageAsset" },
-  { group: "manageAssetWallet2", name: "Manage Asset（ウォレット2）", records: "manageAssetWallet2" },
-  { group: "textTube", name: "TextTube 動画", records: "textTube" },
   { group: "openchatNotes", name: "オプチャ ノート", records: "openchatNotes" },
   { group: "openchatComments", name: "オプチャ コメント", records: "openchatComments" },
+  { group: "textTube", name: "TextTube 動画", records: "textTube" },
+  { group: "manageAsset", name: "Manage Asset（ウォレット1）", records: "manageAsset" },
+  { group: "manageAssetWallet2", name: "Manage Asset（ウォレット2）", records: "manageAssetWallet2" },
   { group: "todoTasks", name: "To Do タスク", records: "todoTasks" },
   { group: "dailyReports", name: "作業日報", records: "dailyReports", unit: "日分" },
   { group: "morningPages", name: "モーニングページ", records: "morningPages", unit: "ページ" },
   { group: "meals", name: "食事（記録・成分表）" },
-  { group: "health", name: "ヘルスケア" },
   { group: "workouts", name: "筋トレ" },
+  { group: "health", name: "ヘルスケア" },
   { group: "system", name: "台帳・同期の記録など" },
 ];
 
@@ -102,7 +114,7 @@ export default async function StoragePage() {
               <table className="usg-table">
                 <thead><tr><th scope="col">種類</th><th scope="col">件数</th><th scope="col">容量</th><th scope="col">30日の増加</th></tr></thead>
                 <tbody>
-                  {d1Query.categories.map((row) => (
+                  {sortR2Categories(d1Query.categories).map((row) => (
                     <tr key={row.category as string}>
                       <th scope="row">{storageCategoryName(row.category as string)}</th>
                       <td>{count.format(Number(row.count))}</td>
