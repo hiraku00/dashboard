@@ -1,10 +1,10 @@
 import type { ExercisesModel } from "./lib/queries/workouts";
 import { CATEGORY_ORDER } from "./lib/workout-model";
-import { e1rmLabel, fromKg, md, shiftDay, volumeLabel, weekStart, weightLabel } from "./lib/workout-format";
+import { e1rmLabel, fromKg, md, shiftDay, volumeLabel, weightLabel } from "./lib/workout-format";
 import { ChartPanel, type Point } from "./health-view";
 
 /** 種目タブ(サーバーで描く)。左: カテゴリごとの種目と自己ベスト(全期間)。
- *  右: 選んだ種目(?exercise=)の推定1RMの推移と1回ごとの表。期間(?period=)と、1回ごと/週ごと(?by=week)を選べる。
+ *  右: 選んだ種目(?exercise=)の推定1RMの推移と1回ごとの表。期間(?period=)を選べる。
  *  表は新しい順に10件まで。残りは ?all=1 で全部出す。 */
 
 export const EXERCISE_PERIODS = [
@@ -17,12 +17,11 @@ export type ExercisePeriod = (typeof EXERCISE_PERIODS)[number]["value"];
 export const DEFAULT_EXERCISE_PERIOD: ExercisePeriod = "half";
 const HISTORY_LIMIT = 10;
 
-export type ExerciseView = { period: ExercisePeriod; weekly: boolean; showAll: boolean };
+export type ExerciseView = { period: ExercisePeriod; showAll: boolean };
 
 function link(key: string, view: Partial<ExerciseView>) {
   const query = new URLSearchParams({ tab: "exercises", exercise: key });
   if (view.period && view.period !== DEFAULT_EXERCISE_PERIOD) query.set("period", view.period);
-  if (view.weekly) query.set("by", "week");
   if (view.showAll) query.set("all", "1");
   return `/workouts?${query}`;
 }
@@ -38,12 +37,6 @@ export function ExercisesView({ model, today, view }: { model: ExercisesModel; t
   const history = [...inPeriod].reverse();
   const shown = view.showAll ? inPeriod : inPeriod.slice(0, HISTORY_LIMIT);
   const perSession: Point[] = history.filter((row) => row.e1rm !== null).map((row) => ({ day: row.day, value: fromKg(row.e1rm!, unit) }));
-  const byWeek = new Map<string, number>();
-  for (const point of perSession) {
-    const week = weekStart(point.day);
-    byWeek.set(week, Math.max(byWeek.get(week) ?? 0, point.value ?? 0));
-  }
-  const perWeek: Point[] = [...byWeek].map(([day, value]) => ({ day, value }));
   return (
     <div className="dr-stack">
       {model.exercises.length === 0 ? (
@@ -89,16 +82,12 @@ export function ExercisesView({ model, today, view }: { model: ExercisesModel; t
                       <a key={entry.value} href={link(selected.key, { ...view, period: entry.value, showAll: false })} className={entry.value === view.period ? "is-current" : undefined} aria-current={entry.value === view.period ? "page" : undefined}>{entry.label}</a>
                     ))}
                   </nav>
-                  <nav className="mb-segment hl-range" aria-label="まとめ方">
-                    <a href={link(selected.key, { ...view, weekly: false })} className={view.weekly ? undefined : "is-current"} aria-current={view.weekly ? undefined : "page"}>1回ごと</a>
-                    <a href={link(selected.key, { ...view, weekly: true })} className={view.weekly ? "is-current" : undefined} aria-current={view.weekly ? "page" : undefined}>週ごと</a>
-                  </nav>
                 </div>
                 {inPeriod.length === 0 ? (
                   <section className="asset-panel dr-panel"><p className="dr-empty">この期間の記録がありません。期間を広げてください。</p></section>
                 ) : (
                   <>
-                    <ChartPanel title="推定1RM" note={`${view.weekly ? "週ごとの最大（月曜はじまり）" : "1回ごとの最大"}（${model.meta.app.oneRMFormula === "epley" ? "Epley式" : "O’Conner式"}）`} points={view.weekly ? perWeek : perSession} digits={1} unit={` ${unit}`} kind="line" />
+                    <ChartPanel title="推定1RM" note={`1回ごとの最大（${model.meta.app.oneRMFormula === "epley" ? "Epley式" : "O’Conner式"}）`} points={perSession} digits={1} unit={` ${unit}`} kind="line" />
                     <section className="asset-panel dr-panel">
                       <div className="table-scroll">
                         <table className="asset-table wk-history-table">
