@@ -45,7 +45,7 @@ export type SleepNight = {
 export type HealthPayload = { days: HealthDayInput[]; nights: SleepNight[]; warnings: string[] };
 
 export const MAX_HEALTH_DAYS = 120;
-export const MAX_SLEEP_SAMPLES = 2000;
+export const MAX_SLEEP_SAMPLES = 4000;
 /** 眠りの区間の間がこれ以下なら、同じ1晩とみなす */
 const SLEEP_GAP_MS = 90 * 60 * 1000;
 
@@ -183,7 +183,7 @@ export function buildSleepNights(samples: SleepSample[]): SleepNight[] {
   return nights.sort((a, b) => a.day.localeCompare(b.day));
 }
 
-type RawBody = { days?: unknown; series?: unknown; lines?: unknown; sleep?: unknown; sleepFrom?: unknown };
+type RawBody = { days?: unknown; series?: unknown; lines?: unknown; sleep?: unknown; sleepLines?: unknown; sleepFrom?: unknown };
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -201,6 +201,39 @@ export function readDayText(value: string): string | null {
   }
   const text = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   return isHealthDay(text) ? text : null;
+}
+
+/** ショートカットが日時を文字にしたもの("Dec 4, 2026 at 7:29"・"2026/12/04 23:40"・"Dec 4, 2026 at 11:40 PM"・ISO)を、バンコク時間(+07:00)の ISO にする。読めなければ null */
+export function readClockText(value: string): string | null {
+  const text = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return text;
+  const day = readDayText(text);
+  const time = /(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?/.exec(text.replace(/^.*?\d{4}/, ""));
+  if (!day || !time) return null;
+  let hour = Number(time[1]);
+  const meridiem = time[3]?.toLowerCase();
+  if (meridiem === "pm" && hour < 12) hour += 12;
+  if (meridiem === "am" && hour === 12) hour = 0;
+  if (hour > 23 || Number(time[2]) > 59) return null;
+  return `${day}T${String(hour).padStart(2, "0")}:${time[2]}:00+07:00`;
+}
+
+/** 「開始|終了|段階」の行(ショートカットの睡眠のループが作る)を、sleep の記録にする */
+function sleepFromLines(raw: unknown, warnings: string[]): Array<{ start: string; end: string; stage: string }> | { error: string } {
+  if (raw === undefined || raw === null || raw === "") return [];
+  const lines = toLines(raw);
+  if (!lines) return { error: "sleepLinesは配列(または改行で区切った文字)にしてください。" };
+  if (lines.length > MAX_SLEEP_SAMPLES) return { error: `sleepLinesは${MAX_SLEEP_SAMPLES}行までです。` };
+  const out: Array<{ start: string; end: string; stage: string }> = [];
+  for (const text of lines) {
+    if (!text) continue;
+    const parts = text.split("|");
+    const start = parts.length === 3 ? readClockText(parts[0]) : null;
+    const end = parts.length === 3 ? readClockText(parts[1]) : null;
+    if (!start || !end) warnings.push(`sleepLinesの読めない行を飛ばしました: ${JSON.stringify(text)}`);
+    else out.push({ start, end, stage: parts[2].trim() });
+  }
+  return out;
 }
 
 /** 「項目名|日付|値」の項目名(ヘルスケアの種類の英語名・日本語名・このAPIの項目名)から、項目名(field)を引く */
@@ -296,8 +329,11 @@ export function parseHealthPayload(body: unknown, now = new Date()): { ok: true;
   }
   for (const [day, row] of fromSeries.rows) mergedDays.set(day, { ...mergedDays.get(day), ...row });
   if (mergedDays.size + loose.length > MAX_HEALTH_DAYS) return { ok: false, error: `日数は${MAX_HEALTH_DAYS}日分までです。` };
-  const rawSleep = raw.sleep === undefined || raw.sleep === "" ? [] : raw.sleep;
-  if (!Array.isArray(rawSleep)) return { ok: false, error: "sleepは配列にしてください。" };
+  const sleepBody = raw.sleep === undefined || raw.sleep === "" ? [] : raw.sleep;
+  if (!Array.isArray(sleepBody)) return { ok: false, error: "sleepは配列にしてください。" };
+  const fromLines = sleepFromLines(raw.sleepLines, warnings);
+  if ("error" in fromLines) return { ok: false, error: fromLines.error };
+  const rawSleep = [...sleepBody, ...fromLines];
   if (rawSleep.length > MAX_SLEEP_SAMPLES) return { ok: false, error: `sleepは${MAX_SLEEP_SAMPLES}件までです。` };
   const latest = shiftDay(todoDate(now), 1);
 
