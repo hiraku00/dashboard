@@ -176,6 +176,14 @@ describe("typed lines (type|date|value) from one loop", () => {
     expect(byDay["2026-12-05"].bodyFatPct).toBe(18.1);
   });
 
+  test("Active Calories (the name the Health picker shows) is the active energy", () => {
+    const parsed = parseHealthPayload({ lines: ["Active Calories|Dec 4, 2026 at 7:29|608.6991761965987", "アクティブカロリー|2026/12/05 8:00|136.096"] }, NOW);
+    expect(parsed.payload.warnings).toEqual([]);
+    const byDay = Object.fromEntries(parsed.payload.days.map((day) => [day.day, day]));
+    expect(byDay["2026-12-04"].metrics.active_kcal).toBe(609);
+    expect(byDay["2026-12-05"].metrics.active_kcal).toBe(136);
+  });
+
   test("unknown types and unreadable lines are reported; a wrong shape is refused", () => {
     const parsed = parseHealthPayload({ lines: ["Mood|2026/12/05|3", "Steps|nodate|3", "justtext", ""] }, NOW);
     expect(parsed.ok).toBe(true);

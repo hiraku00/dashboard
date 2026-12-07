@@ -207,7 +207,7 @@ export function readDayText(value: string): string | null {
 const TYPE_ALIASES: Record<string, string> = {
   steps: "steps", 歩数: "steps",
   distancekm: "distanceKm", distance: "distanceKm", "walking + running distance": "distanceKm", "walking+running distance": "distanceKm", 距離: "distanceKm", "ウォーキング + ランニングの距離": "distanceKm", "ウォーキング+ランニングの距離": "distanceKm",
-  activekcal: "activeKcal", "active energy": "activeKcal", "active energy burned": "activeKcal", アクティブエネルギー: "activeKcal", 消費カロリー: "activeKcal",
+  activekcal: "activeKcal", "active energy": "activeKcal", "active energy burned": "activeKcal", "active calories": "activeKcal", アクティブカロリー: "activeKcal", アクティブエネルギー: "activeKcal", 消費カロリー: "activeKcal",
   restinghr: "restingHr", "resting heart rate": "restingHr", 安静時心拍数: "restingHr", 安静時心拍: "restingHr",
   hrv: "hrv", "heart rate variability": "hrv", 心拍変動: "hrv",
   weightkg: "weightKg", weight: "weightKg", "body mass": "weightKg", 体重: "weightKg",
