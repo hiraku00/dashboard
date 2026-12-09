@@ -808,7 +808,9 @@ class Session:
                 if hint_without_match >= SEEK_STUCK_LIMIT:
                     raise SessionError("見出しが見つかりません(本文が似た別の投稿に惑わされている可能性があります)")
                 # 見出しは、写っている1行目のすぐ上(作者行)から、時刻行までの高さ。下寄りなら下へ、上寄りなら上へ少し動かす
-                self.scroll(8 if y > screen.height * 0.45 else -6)
+                # 歩幅は上下で変える。スクロールは3行単位(8も-6も同じ6行)なので、以前は上下が同じ距離になり、見出しが揃わない
+                # 2つの位置をぴったり往復し続けた(実機: 2026-12-09、ちきりん)。違う距離なら、毎回少し違う位置で撮り直せる
+                self.scroll(9 if y > screen.height * 0.45 else -6)
             elif i < 24:
                 hint_without_match = 0
                 self.scroll(-24)          # 手がかりが無い: まず上へ(1画面より小さい歩幅で)

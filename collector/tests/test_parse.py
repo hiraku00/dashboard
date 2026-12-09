@@ -206,3 +206,15 @@ def test_a_dropped_ichi_is_restored_from_the_stroke_left_of_the_line():
     # 正しく読めた「一昨日」や、他の表示には触らない
     assert P.restore_dropped_ichi(_StrokeScreen((16.0, 24.0, 990.0)), Line("一昨日 午前 7:24", 24.6, 985.5, 90, 13)) == "一昨日 午前 7:24"
     assert P.restore_dropped_ichi(_StrokeScreen((16.0, 24.0, 990.0)), Line("3時間前", 24.6, 985.5, 50, 13)) == "3時間前"
+
+
+def test_ghost_ocr_line_is_dropped_but_real_tall_lines_are_kept():
+    """画面に無い文字をOCRが作った、背の高い低信頼度の行は捨てる(実機: 高さ76pt・信頼度0.3)。
+    本物の行は、保存済みの実画面で最大31pt(実機の撮影でも34pt)なので、信頼度が低くても残る。"""
+    ghost = P.Line("NHKのクロースアップ袋の光と脂/p/ent", 68.5, 700.2, 262.3, 76.3, 0.3)
+    real_tall = P.Line("番組全体を通してAを「作る側の問題」と「使う側の問題」がごちゃ混ぜ", 14, 300, 390, 34.1, 0.5)
+    confident_tall = P.Line("大きな文字", 14, 400, 200, 60.0, 1.0)
+    ghost_mid = P.Line("NHKのクロースアップ袋の光と脂/p/cone", 68.5, 700.2, 262.3, 77.0, 0.5)   # 同じ位置で、信頼度0.5で読まれることもある
+    assert P.is_ghost_line(ghost) and P.is_ghost_line(ghost_mid)
+    assert not P.is_ghost_line(real_tall) and not P.is_ghost_line(confident_tall)
+    assert [l.text for l in P.merge_fragments([ghost, real_tall, confident_tall])] == [real_tall.text, confident_tall.text]
