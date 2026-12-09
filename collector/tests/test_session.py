@@ -362,6 +362,47 @@ def test_seek_header_gives_up_early_when_stuck_on_a_false_hint():
     assert len(scrolls) == SEEK_STUCK_LIMIT - 1                       # 48回ではなく、早めに諦める
 
 
+def test_seek_header_up_and_down_steps_are_different_wheel_distances():
+    """実機のスクロールは3行単位(lineui.LineDriver.scroll: lines // 3 回のホイール)。以前は下へ8・上へ-6で、どちらもホイール2回の
+    同じ距離になり、見出しが揃わない2つの位置をぴったり往復し続けた(実機: 2026-12-09、ちきりん)。上下で違う距離にする。"""
+    chat = build(jitter=False)
+    s = Session(SimDriver(chat), Ledger(), NOW, Options())
+    s._find_block = lambda blocks, note, kind="note": None
+    ys = iter([900.0, 100.0] * 40)                                    # 下寄り・上寄りを交互に返す(往復する状況)
+    s._hint_y = lambda screen, blocks, note: next(ys)
+    scrolls: list[int] = []
+    s.scroll = lambda lines: scrolls.append(lines)
+    with pytest.raises(SessionError):
+        s._seek_header({"body_text": "x", "author_name": "x", "posted_at": "2026-09-23T00:00:00Z", "posted_at_precision": "exact"})
+    down = {abs(n) // 3 for n in scrolls if n > 0}
+    up = {abs(n) // 3 for n in scrolls if n < 0}
+    assert down and up and down.isdisjoint(up), (down, up)
+
+
+def test_seek_header_finds_the_note_despite_a_ghost_ocr_line_over_its_header():
+    """作者名から本文1行目にかけて、画面に無い背の高い行をOCRが作っても、見出しをそのノートと判定できる
+    (実機: 2026-12-09、ちきりん。本文の一致度が0.71に下がって別のノートと判定され、見出し探索が往復して止まった)。"""
+    body = "12月7日、NHKのクローズアップ現代\n世界の未来が売買される？予測市場の光と影\n\n衝撃を受けた。これはすごいことだ。"
+    chat = SimChat([SimNote("ちきりん", body, "昨日 午前 9:45", badge=True, reactions=67)], jitter=False)
+    s = Session(SimDriver(chat), Ledger(), NOW, Options())
+    screen, blocks = s.shot()
+    note_block = next(b for b in blocks if b.kind == "note")
+    first = note_block.lines[0]
+    ghost = Line("NHKのクロースアップ袋の光と脂/p/ent", 68.5, first.y - 22.3, 262.3, 76.3, 0.3)   # 実機の行(位置は1行目基準)
+    real = chat.screen
+    def screen_with_ghost():
+        sc = real()
+        sc.lines = sorted(sc.lines + [ghost], key=lambda l: (round(l.y / 4), l.x))
+        return sc
+    chat.screen = screen_with_ghost
+    from line_openchat.timeparse import parse_display_time
+    t = parse_display_time("昨日 午前 9:45", NOW)
+    note = {"author_name": "ちきりん", "body_text": body, "posted_at": t.utc, "posted_at_precision": t.precision,
+            "posted_at_raw": "昨日 午前 9:45"}
+    h, _, _ = s._seek_header(note, want="tail")
+    assert h.author == "ちきりん" and "クロースアップ袋" not in h.text
+
+
 # ---------- 段階3: 「前のコメントを見る」を必要なときだけ押す ----------
 def test_already_read_by_content_or_by_time():
     """_already_read: (a) 台帳の既存コメントと内容が一致する / (b) 前回の確認時刻より前 のどちらかで既読とみなす."""

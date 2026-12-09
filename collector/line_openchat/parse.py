@@ -354,9 +354,23 @@ def clean_name(text: str) -> str:
     return _NAME_NOISE.sub("", unicodedata.normalize("NFKC", text)).strip()
 
 
+GHOST_LINE_H = 48.0       # 本物の行の高さは15pt前後(保存済みの実画面1475行で最大31pt)。これを超える高さで…
+GHOST_LINE_CONF = 1.0     # …信頼度もこれ未満の行は、画面に無い文字をOCRが作ったもの(is_ghost_line)。Visionの信頼度は 0.3・0.5・1.0 の
+                          # 3段階しかなく、同じ偽の行が撮影ごとに0.3にも0.5にもなったので、「確信がある(1.0)」もの以外とする
+
+
+def is_ghost_line(ln: Line) -> bool:
+    """画面に無い文字をOCRが作った行か. 実機で、作者名から本文1行目にかけて、高さ76pt・信頼度0.3の
+    「NHKのクロースアップ袋の光と脂/p/ent」という行が、特定のスクロール位置でだけ毎回読まれた(2026-12-09、ちきりん。信頼度は0.3か0.5)。
+    この行が本文に混ざると本文の一致度が0.99→0.71に下がり、見出しが目の前にあるのに別のノートと判定され、
+    見出し探索が上下に往復した末に「見出しが見つかりません」で止まった。"""
+    return ln.h > GHOST_LINE_H and ln.conf < GHOST_LINE_CONF
+
+
 def merge_fragments(lines: list[Line]) -> list[Line]:
-    """OCRが1行を2つに分けて返すことがある(例: 「…AI （SIE）」と「利用もアリだと…」). 同じ高さで近いものを1行に戻す."""
-    ordered = sorted(lines, key=lambda l: l.cy)
+    """OCRが1行を2つに分けて返すことがある(例: 「…AI （SIE）」と「利用もアリだと…」). 同じ高さで近いものを1行に戻す.
+    画面に無い文字をOCRが作った行(is_ghost_line)は、ここで捨てる(区切り・本文・見出しの手がかりのどれにも使わない)。"""
+    ordered = sorted((l for l in lines if not is_ghost_line(l)), key=lambda l: l.cy)
     groups: list[list[Line]] = []
     for ln in ordered:
         if groups and abs(ln.cy - groups[-1][0].cy) <= 5:
