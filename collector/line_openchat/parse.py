@@ -80,9 +80,22 @@ def restore_dropped_ichi(screen: Screen, tl: Line) -> str:
     return text
 
 
+AVATAR_GAP_MAX = 2          # アバターの途中で、これ以下の行数だけ途切れたらつなぐ(バッジの縁)
+
+
+def is_badge_overhang(p: tuple[int, int, int]) -> bool:
+    """アバターの右外側の列に掛かった、公式バッジ(青い丸)の色か(tallparse.avatar_runs_tall と同じ基準)."""
+    r, g, b = p
+    return b >= 200 and r <= 80 and 80 <= g <= 200
+
+
 def has_avatar(screen: Screen, y: float) -> bool:
-    """アバター列(x=16〜40)に何か描かれている行か."""
-    if not is_bg(screen.pixel(K.AVATAR_LEFT_BG_X, y)) or not is_bg(screen.pixel(K.AVATAR_RIGHT_BG_X, y)):
+    """アバター列(x=16〜40)に何か描かれている行か.
+    公式バッジは、アバターの右下から右外側の列(x=47.5)まで張り出すことがある。そこが青ならアバターの一部とみなす
+    (以前は「右外側が背景でない」として行を外し、アバターがバッジの所で途切れて高さ21ptになり、22pt未満で見落とした。
+    見出しが作者なしの不完全なブロックになり、見出し探索が往復して止まった。実機: 2026-12-09、ちきりん)。"""
+    right = screen.pixel(K.AVATAR_RIGHT_BG_X, y)
+    if not is_bg(screen.pixel(K.AVATAR_LEFT_BG_X, y)) or not (is_bg(right) or is_badge_overhang(right)):
         return False
     xs = [K.AVATAR_X0 + i for i in range(int(K.AVATAR_X1 - K.AVATAR_X0))]
     filled = sum(0 if is_bg(screen.pixel(x, y)) else 1 for x in xs)
@@ -93,17 +106,28 @@ def avatar_runs(screen: Screen) -> list[tuple[float, float]]:
     """アバター(直径約27ptの丸画像)が写っているyの範囲. 文字行(約15pt)・帯やカード(35pt超)は除く."""
     runs: list[tuple[float, float]] = []
     start: float | None = None
+    gap = 0                     # 途切れてからの行数。バッジの縁(青と背景の境、1〜2行)で途切れた所はつなぐ(tallparse と同じ)
     y = K.TOP_MARGIN
     while y < screen.height:
         on = has_avatar(screen, y)
-        if on and start is None:
-            start = y
-        elif not on and start is not None:
-            if K.AVATAR_MIN_H <= y - start <= K.AVATAR_MAX_H:
-                runs.append((start, y))
-            start = None
+        if on:
+            if start is None:
+                start = y
+            gap = 0
+        elif start is not None:
+            gap += 1
+            if gap > AVATAR_GAP_MAX:
+                end = y - gap + 1
+                if K.AVATAR_MIN_H <= end - start <= K.AVATAR_MAX_H:
+                    runs.append((start, end))
+                start, gap = None, 0
         y += 1
-    return runs
+    if start is not None and gap:
+        # 画面の下端の手前で終わっていた(途切れた行の数が、つなぐ上限に届く前に下端に来た): 今までどおり採る
+        end = y - gap
+        if K.AVATAR_MIN_H <= end - start <= K.AVATAR_MAX_H:
+            runs.append((start, end))
+    return runs                 # 下端まで続いている(切れている)アバターは、今までどおり採らない
 
 
 def is_badge_blue(r: int, g: int, b: int) -> bool:

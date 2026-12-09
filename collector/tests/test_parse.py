@@ -218,3 +218,26 @@ def test_ghost_ocr_line_is_dropped_but_real_tall_lines_are_kept():
     assert P.is_ghost_line(ghost) and P.is_ghost_line(ghost_mid)
     assert not P.is_ghost_line(real_tall) and not P.is_ghost_line(confident_tall)
     assert [l.text for l in P.merge_fragments([ghost, real_tall, confident_tall])] == [real_tall.text, confident_tall.text]
+
+
+def test_avatar_with_badge_overhanging_the_right_edge_is_still_an_avatar():
+    """公式バッジがアバターの右外側の列(x=47.5)まで張り出しても、アバターとして見つける(実機: 2026-12-09、ちきりん)。
+    以前は、張り出した行で「右外側が背景でない」とアバターが途切れ、高さ21ptで22pt未満になり見落とした。
+    見出しが作者なしの不完全なブロックになり、見出し探索が往復して止まった。実機の画素をそのまま再現する。"""
+    from line_openchat import layout as K
+    chat = SimChat([SimNote("ちきりん", "本文です。", "15時間前", badge=True, reactions=67)], jitter=False)
+    screen = chat.screen()
+    y0 = P.avatar_runs(screen)[0][0]
+    # 実機の x=47.5 の列(アバター上端からの行: 21行目から 縁→青→縁)
+    overhang = {21: (39, 61, 76), 22: (18, 117, 174), 23: (2, 160, 244), 24: (0, 165, 253), 25: (7, 144, 221), 26: (29, 84, 121)}
+    base = screen.pixel
+
+    def pixel(x, y):
+        if abs(x - K.AVATAR_RIGHT_BG_X) < 0.5 and int(y - y0) in overhang:
+            return overhang[int(y - y0)]
+        return base(x, y)
+    screen.pixel = pixel
+    runs = P.avatar_runs(screen)
+    assert runs and runs[0][1] - runs[0][0] >= K.AVATAR_MIN_H, runs
+    note = next(b for b in P.split_blocks(screen) if b.kind == "note")
+    assert note.complete and note.author == "ちきりん"
