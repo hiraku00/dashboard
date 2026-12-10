@@ -347,3 +347,35 @@ def test_same_author_same_series_a_minute_apart_stays_two_notes():
     led.upsert_note(nobs(author="ちきりん", body="11月10日 BSNHK 国際報道2026 真ん中からちょっと\nhttps://www.nhk.jp/g/ts/8M689W8RVX/blog/bl/pOnRLixA1b/bp/pW7dYt2c",
                          at="2026-11-15T08:15:00Z", raw="11.15 午後 5:15", badge=True), NOW)
     assert len(led.notes) == 2
+
+
+SHURI = ("視点・論点「よみがえる首里城 復元が未来に残すもの」\nEテレ12月9日（水）午後0:50\n"
+         "https://www.web.nhk/tv/pl/series-tep-Y5P47Z7YVW/ep/\n76VLXDXUVA\n\n若いころに沖縄を一人旅したことがあるのだが、首里城は本当に素敵な場所だった。")
+
+
+def test_relative_label_and_next_day_exact_time_18min_apart_are_same_note():
+    """実機(2026-12-09〜10、登山さん): 「18分前」(21:08ごろ)と、翌日の「昨日 午後8:50」が同じノートだった."""
+    led = Ledger()
+    a, _ = led.upsert_note(nobs(author="登山", body=SHURI, at="2026-12-09T14:08:00Z", prec="approx_min", raw="18分前", comments=0), NOW)
+    b, new = led.upsert_note(nobs(author="登山", body=SHURI, at="2026-12-09T13:50:00Z", prec="exact", raw="昨日 午後8:50", comments=0), NOW)
+    assert not new and b["id"] == a["id"] and len(led.notes) == 1
+    assert (b["posted_at"], b["posted_at_precision"]) == ("2026-12-09T13:50:00Z", "exact")     # 正確な方を残す
+
+
+def test_relative_label_seen_after_exact_time_keeps_exact_time():
+    led = Ledger()
+    a, _ = led.upsert_note(nobs(author="登山", body=SHURI, at="2026-12-09T13:50:00Z", prec="exact", raw="昨日 午後8:50", comments=0), NOW)
+    b, new = led.upsert_note(nobs(author="登山", body=SHURI, at="2026-12-09T14:08:00Z", prec="approx_min", raw="18分前", comments=0), NOW)
+    assert not new and b["id"] == a["id"] and b["posted_at"] == "2026-12-09T13:50:00Z"
+
+
+def test_relative_shift_rule_does_not_merge_different_notes_or_far_times():
+    exact = {"author_name": "登山", "body_text": SHURI, "posted_at": "2026-12-09T13:50:00Z", "posted_at_precision": "exact"}
+    other_body = dict(exact, body_text="視点・論点「沖縄の基地問題」\nEテレ12月10日（木）午後0:50\nhttps://www.web.nhk/tv/pl/series-tep-Y5P47Z7YVW/ep/ABCDEFGHIJ")
+    rel = dict(exact, posted_at="2026-12-09T14:08:00Z", posted_at_precision="approx_min")
+    assert identity.note_score(exact, rel) > 0
+    assert identity.note_score(other_body, rel) == 0                                            # 同じシリーズの別のノート
+    assert identity.note_score(exact, dict(rel, posted_at="2026-12-09T14:55:00Z")) == 0         # 65分のずれは別
+    assert identity.note_score(exact, dict(rel, author_name="どんたく")) == 0                   # 作者が違う
+    both_exact = dict(rel, posted_at_precision="exact")
+    assert identity.note_score(exact, both_exact) == 0                                          # 正確な時刻どうしの18分差は別

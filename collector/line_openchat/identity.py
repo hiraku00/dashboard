@@ -69,6 +69,7 @@ def name_sim(a: str, b: str) -> float:
 
 MISREAD_HOURS = 4          # 相対表示(N時間前・N分前)の読み違いを許す幅
 DAY_SHIFT_MAX = 2          # 「昨日」「一昨日」の読み違いでずれる日数の上限
+RELATIVE_SHIFT_MIN = 60    # 相対表示(N分前・N時間前)と、あとで読んだ正確な時刻とのずれを許す幅(分)
 
 
 def day_shifted(a: dict, b: dict) -> bool:
@@ -124,7 +125,17 @@ def note_score(existing: dict, cand: dict) -> float:
         return 1.5 + body                          # 6. 「11.11」の頭の「1」の読み落としで、月だけがずれた。作者・本文が同じ長い投稿は同じノート
     if same_name >= 0.9 and diff <= tol and body >= EDITED_BODY_SIM and same_url(existing["body_text"], cand["body_text"]):
         return 0.5 + body                          # 7. 投稿者が本文を編集した(放送日時の行を足すなど)。作者・時刻・URLが同じなら同じノート
+    if (not both_exact and diff <= RELATIVE_SHIFT_MIN and same_name >= 0.9 and body >= 0.97
+            and len(norm_text(cand["body_text"])) >= 20):
+        return 0.4 + body                          # 8. LINEの相対表示が、翌日の正確な表示と食い違う。作者・本文が同じ長い投稿は同じノート
     return 0.0
+
+
+# 規則8の実例(2026-12-09〜10、ちきりん「よみがえる首里城」の登山さんのノート): 21:26 に「18分前」(21:08ごろ)と表示され、
+# その夜の同期でも一貫して21:08ごろを指していたのに、翌日は「昨日 午後8:50」と表示された。OCRはどちらも正しく読めていた
+# (new-note-snapshots で確認)。18分のずれが「N分前」の許容幅(5分)を超え、台帳に2件目ができた。相対表示と絶対表示が
+# 別の時刻(編集時刻など)をもとにしている可能性があるが、確かめられていない。本文冒頭がほぼ同じ(0.97以上)で長い投稿に限るので、
+# 同じ人が近い時刻に出した同じシリーズの別のノート(本文 0.61)はまとめない。
 
 
 def same_url(a: str, b: str) -> bool:
