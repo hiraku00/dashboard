@@ -20,6 +20,7 @@ import {
 import { historyMissesCutover, periodRows, periods, samplePoints, type Period } from "@/app/lib/manage-asset-chart";
 import { ChartTooltip, axisLayout, useChartHoverTooltip, useSvgFontScale, type ChartHoverPoint } from "@/app/manage-asset-chart-tooltip";
 import type { AssetHistoryData, AssetStateData } from "./manage-asset-overview";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 // stETH の CSV 履歴とスナップショットの移行境界日。
 // public/manage-asset-original/app-ui.js の rewardHistory() と同じ値。
@@ -394,6 +395,8 @@ function CurrencyTable({ rows, symbol, balanceMode, page, setPage }: { rows: Cal
   const descending = [...rows].reverse();
   const totalPages = Math.max(1, Math.ceil(descending.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
+  const pagerRef = useRef<HTMLElement>(null);
+  useArrowKeys(pagerRef, currentPage > 0 ? () => setPage(currentPage - 1) : undefined, currentPage < totalPages - 1 ? () => setPage(currentPage + 1) : undefined);
   const shown = descending.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
   const differenceLabel = balanceMode ? "Change" : "Reward";
   const rateUsdDigits = fiatDigits("USD"), rateJpyDigits = fiatDigits("JPY");
@@ -452,7 +455,7 @@ function CurrencyTable({ rows, symbol, balanceMode, page, setPage }: { rows: Cal
         </table>
       </div>
       {totalPages > 1 ? (
-        <nav className="pagination" aria-label="履歴ページ">
+        <nav ref={pagerRef} className="pagination" aria-label="履歴ページ">
           <button type="button" aria-label="前のページ" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>‹</button>
           {paginationPages.map((value, index) => (
             <span className="page-number" key={value}>

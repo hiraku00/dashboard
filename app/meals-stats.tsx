@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MEAL_TYPES, MEAL_TYPE_LABEL } from "./lib/meal-input";
 import { shiftDay } from "./lib/day";
 import type { BodyLog } from "./lib/meal-model";
@@ -9,6 +9,7 @@ import { NUTRIENTS, type NutrientKey } from "./lib/meal-nutrients";
 import { averageOver, dayRange, mealTypeShares, outShare, weeklyAverages, type DayStat } from "./lib/meal-stats";
 import { dailyTargets, targetRowFrom, targetStatus, type TargetRow } from "./lib/meal-targets";
 import { weekdayLabel } from "./lib/daily-report-summary";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 /** 推移タブ(docs/meal-next-design.md §7)。週・月は日ごとの棒、3か月は週ごとの平均の棒。目安の線は、その日に効いていた目標。
  *  記録の無い日は棒を描かず、平均にも入れない。体重は折れ線。データは、このタブを開いたときに /api/meals/stats から読む。 */
@@ -61,6 +62,8 @@ export function StatsTab({ today }: { today: string }) {
   const unitOf = (nutrient: Metric) => (nutrient === "weight" ? "kg" : NUTRIENTS.find((entry) => entry.key === nutrient)!.unit);
 
   const step = (direction: -1 | 1) => { setEnd((current) => { const next = shiftDay(current, direction * count); return next > today ? today : next; }); setSelected(null); };
+  const stepRef = useRef<HTMLDivElement>(null);
+  useArrowKeys(stepRef, () => step(-1), end < today ? () => step(1) : undefined);
 
   return (
     <div className="dr-stack">
@@ -68,7 +71,7 @@ export function StatsTab({ today }: { today: string }) {
         <div className="mb-segment" role="group" aria-label="期間">
           {RANGES.map((entry) => <button key={entry.value} type="button" className={entry.value === range ? "is-current" : undefined} aria-pressed={entry.value === range} onClick={() => { setRange(entry.value); setSelected(null); }}>{entry.label}</button>)}
         </div>
-        <div className="dr-datebox">
+        <div className="dr-datebox" ref={stepRef}>
           <button type="button" className="dr-step" aria-label="前の期間" onClick={() => step(-1)}>‹</button>
           <span className="mp-period-label">{md(from)}〜{md(end)}</span>
           <button type="button" className="dr-step" aria-label="次の期間" disabled={end >= today} onClick={() => step(1)}>›</button>

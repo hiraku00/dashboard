@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reportHref, type ReportTab } from "./daily-report-ui";
 import { RANGES, addDays, addMonths, weekdayIndex, weekdayLabel, type PeriodRange, type Range } from "./lib/daily-report-summary";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 /** ツールバー: 単位のプルダウン・前後の移動・日付(カレンダー)・今日へ(docs/daily-report-view-design.md §3)。
  *  期間はURLで持つのでリンクで移動し、サーバーが読み直す。タブは保ったまま移動する。 */
@@ -48,6 +49,9 @@ export function DailyReportToolbar({
       document.removeEventListener("mousedown", onClick);
     };
   }, [open]);
+
+  const go = (target: string | null) => (target ? () => router.push(reportHref(period.range, target, tab)) : undefined);
+  useArrowKeys(box, go(nav.prev), go(nav.next));
 
   const arrow = (target: string | null, direction: "prev" | "next") => {
     const label = `${direction === "prev" ? "前" : "次"}の${STEP_LABEL[period.range]}`;

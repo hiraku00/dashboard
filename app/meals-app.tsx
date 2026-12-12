@@ -19,6 +19,7 @@ import { NutrientBars, ScopeSegment, type Scope } from "./meals-bars";
 import { PickRecorder } from "./meals-pick";
 import { StatsTab } from "./meals-stats";
 import { TargetSheet } from "./meals-targets";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 /** /meals のワークスペース(docs/meal-log-design.md)。タブは「記録」(写真を足す・確認が要る食事)と「日別」(その日の食事と合計)。
  *  写真はここで縮小して JPEG にして送り(Worker は画像を扱わない)、解析は Mac が後から進める。解析待ち・解析中がある間は、画面を読み直し続ける。
@@ -325,10 +326,13 @@ export function DayTab({ model, onChanged, onRecord }: { model: MealsModel; onCh
   const counted = model.meals.filter(countsInTotals).length;
   const pending = model.meals.length - counted;
   const toggleRadar = (open: boolean) => { setRadarOpen(open); writeFlag(RADAR_KEY, open); };
+  const stepRef = useRef<HTMLDivElement>(null);
+  const goDay = (days: number) => () => router.push(mealsHref(shiftDay(model.day, days), "day"));
+  useArrowKeys(stepRef, goDay(-1), model.day < model.today ? goDay(1) : undefined);
   return (
     <div className="dr-stack">
       <div className="page-toolbar dr-toolbar">
-        <div className="dr-datebox">
+        <div className="dr-datebox" ref={stepRef}>
           <Link className="dr-step" href={mealsHref(shiftDay(model.day, -1), "day")} prefetch={false} aria-label="前の日">‹</Link>
           <label className="ml-date">
             <span className="sr-only">日付</span>
