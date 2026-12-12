@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 /** Watch List・ちきりんオプチャの一覧で共通の部品。見出し(件数)・件数を兼ねた絞り込み・切り替えボタン・ページ移動・空の表示。
  *  一覧ごとに作りがずれていた(ページ番号の出し方、件数の帯の有無など)ので、ここにそろえる。 */
@@ -47,11 +48,13 @@ export function ChipGroup<K extends string>({ label, options, value, onChange, t
   </div>;
 }
 
-/** ページ移動: 最初・前・今・次・最後のページ番号を出す(間は「…」)。1ページしかなければ出さない。 */
+/** ページ移動: 最初・前・今・次・最後のページ番号を出す(間は「…」)。1ページしかなければ出さない。左右キーでも前後へ移る。 */
 export function Pagination({ page, totalPages, onChange }: { page: number; totalPages: number; onChange: (page: number) => void }) {
+  const ref = useRef<HTMLElement>(null);
+  useArrowKeys(ref, page > 1 ? () => onChange(page - 1) : undefined, page < totalPages ? () => onChange(page + 1) : undefined);
   if (totalPages <= 1) return null;
   const pages = [...new Set([1, page - 1, page, page + 1, totalPages])].filter((n) => n >= 1 && n <= totalPages).sort((x, y) => x - y);
-  return <nav className="pagination" aria-label="ページ移動">
+  return <nav ref={ref} className="pagination" aria-label="ページ移動">
     <button type="button" aria-label="前のページ" disabled={page === 1} onClick={() => onChange(page - 1)}>‹</button>
     {pages.map((value, index) => <span className="page-number" key={value}>{index > 0 && value - pages[index - 1] > 1 && <i aria-hidden="true">…</i>}<button type="button" className={value === page ? "current-page" : ""} aria-current={value === page ? "page" : undefined} onClick={() => onChange(value)}>{value}</button></span>)}
     <button type="button" aria-label="次のページ" disabled={page === totalPages} onClick={() => onChange(page + 1)}>›</button>

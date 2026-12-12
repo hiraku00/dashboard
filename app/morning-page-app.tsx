@@ -12,6 +12,7 @@ import { PLACE_GROUPS, classifyPlace, placeGroupLabel, type PlaceGroup } from ".
 import { weekdayLabel } from "./lib/daily-report-summary";
 import { OutfitTable } from "./outfit-table";
 import { OutfitDialog } from "./morning-outfit-dialog";
+import { useArrowKeys } from "./lib/use-arrow-keys";
 
 /** /morning-page のワークスペース(docs/morning-page-design.md)。日報の画面と同じ作法で、
  *  ヘッダーの下のタブ(概要・内容・場所)で切り口を、ツールバー(月次・年次・全期間と前後)で期間を替える。
@@ -159,6 +160,9 @@ function MorningToolbar({ model, tab }: { model: MorningPageModel; tab: MorningT
       document.removeEventListener("mousedown", onClick);
     };
   }, [open]);
+
+  const go = (target: string | null) => (range !== "all" && target ? () => router.push(morningHref(range, target, tab)) : undefined);
+  useArrowKeys(box, go(nav.prev), go(nav.next));
 
   const arrow = (target: string | null, direction: "prev" | "next") => {
     const label = `${direction === "prev" ? "前" : "次"}の${STEP_LABEL[range]}`;

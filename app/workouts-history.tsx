@@ -1,8 +1,9 @@
 import type { HistoryModel } from "./lib/queries/workouts";
 import { daysInMonth, dayTitle, firstWeekdayMonday, md, monthOf, shiftMonth, volumeLabel } from "./lib/workout-format";
 import { RestoreButton, WorkoutCard } from "./workouts-card";
+import { WorkoutDayStepper } from "./workouts-day-stepper";
 
-/** 履歴タブ(サーバーで描く)。左にカレンダー、右に選んだ日の記録。直す操作だけクライアント(workouts-card.tsx) */
+/** 履歴タブ(サーバーで描く)。上に日送り、左にカレンダー、右に選んだ日の記録。日送りと直す操作だけクライアント(workouts-day-stepper.tsx・workouts-card.tsx) */
 
 const href = (month: string, day?: string) => `/workouts?month=${month}${day ? `&date=${day}` : ""}`;
 
@@ -41,6 +42,7 @@ export function HistoryView({ model, today }: { model: HistoryModel; today: stri
   return (
     <div className="dr-stack">
       <div className="page-toolbar dr-toolbar">
+        <WorkoutDayStepper day={model.day} today={today} />
         <p className="hl-received">{model.meta.lastSyncAt ? `アプリと最後に同期 ${new Date(model.meta.lastSyncAt).toLocaleString("ja-JP", { timeZone: "Asia/Bangkok", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "アプリとの同期はまだありません"} ・ 単位 {app.weightUnit}</p>
       </div>
       <div className="wk-layout">
