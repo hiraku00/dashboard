@@ -286,9 +286,9 @@ describe("Storage usage page", () => {
       return Number(match![1].replaceAll(",", ""));
     };
     expect(countOf("Watch List")).toBe(apiBody.databaseRecords.watchList);
-    // ちきりんオプチャ(D1のノート・コメント)も保存データとして数える
-    expect(countOf("オプチャ ノート")).toBe(apiBody.databaseRecords.openchatNotes);
-    expect(countOf("オプチャ コメント")).toBe(apiBody.databaseRecords.openchatComments);
+    // ちきりんオプチャ(D1のノート・コメント)も保存データとして数える。タブの見出し行の下に「ノート」「コメント」で並ぶ
+    expect(countOf("ノート")).toBe(apiBody.databaseRecords.openchatNotes);
+    expect(countOf("コメント")).toBe(apiBody.databaseRecords.openchatComments);
     // To Do のタスクと作業日報も保存データとして数える
     expect(countOf("To Do タスク")).toBe(apiBody.databaseRecords.todoTasks);
     expect(countOf("作業日報")).toBe(apiBody.databaseRecords.dailyReports);
