@@ -15,6 +15,12 @@ export type PortalSummary = {
   dailyReport: { total: number; latestDate: string | null; weekDays: number; weekMinutes: number };
   /** 食事記録: 今日(Asia/Bangkok)の食事の数と、解析が済んだ食事のエネルギー(kcal)の合計、確定していない食事の数。 */
   meals: { todayCount: number; todayKcal: number; unconfirmed: number };
+  /** モーニングページ: 取り込み済みのページ数と、最新のページの日付(YYYY-MM-DD)。 */
+  morningPage: { total: number; latestDate: string | null };
+  /** 筋トレ: 今週(月曜始まり)の終わったワークアウトの数と、最新のワークアウトの日付。 */
+  workouts: { weekCount: number; latestDate: string | null };
+  /** ヘルスケア: 最後に届いた日の歩数と、最後に届いた睡眠(起きた日と眠っていた分数)。 */
+  health: { stepsDay: string | null; steps: number | null; sleepDay: string | null; asleepMin: number | null };
 };
 
 /** The home page's asset totals, by the SAME definition Manage Asset uses, so the

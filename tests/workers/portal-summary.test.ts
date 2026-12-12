@@ -111,6 +111,37 @@ describe("meals card", () => {
   });
 });
 
+describe("morning page, workouts and health cards", () => {
+  test("pages and their newest date; this week's finished workouts; the newest steps and sleep", async () => {
+    const empty = await portalSummary();
+    expect(empty.morningPage).toEqual({ total: 0, latestDate: null });
+    expect(empty.workouts).toEqual({ weekCount: 0, latestDate: null });
+    expect(empty.health).toEqual({ stepsDay: null, steps: null, sleepDay: null, asleepMin: null });
+
+    for (const day of ["2026-12-01", "2026-12-10"]) {
+      await run("INSERT INTO morning_pages (page_date, content_hash, created_at, updated_at) VALUES (?, 'h', ?, ?)", day, T0, T0);
+    }
+    const today = todoDate();
+    const workout = (id: string, day: string, active: number, deletedAt: string | null = null) =>
+      run("INSERT INTO workouts (id, day, is_active, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", id, day, active, T0, T0, deletedAt);
+    await workout("wk-today", today, 0);
+    await workout("wk-old", "2000-01-03", 0);
+    await workout("wk-active", today, 1); // 記録中は数えない
+    await workout("wk-deleted", today, 0, T0);
+    for (const [day, metric, value] of [["2026-12-09", "steps", 8000], ["2026-12-10", "steps", 6543.4], ["2026-12-11", "hrv", 40]] as const) {
+      await run("INSERT INTO health_daily (day, metric, value, updated_at) VALUES (?, ?, ?, ?)", day, metric, value, T0);
+    }
+    for (const [day, asleep] of [["2026-12-09", 400], ["2026-12-11", 390]] as const) {
+      await run("INSERT INTO health_sleep (day, start_at, end_at, asleep_min, updated_at) VALUES (?, 's', 'e', ?, ?)", day, asleep, T0);
+    }
+
+    const summary = await portalSummary();
+    expect(summary.morningPage).toEqual({ total: 2, latestDate: "2026-12-10" });
+    expect(summary.workouts).toEqual({ weekCount: 1, latestDate: today });
+    expect(summary.health).toEqual({ stepsDay: "2026-12-10", steps: 6543, sleepDay: "2026-12-11", asleepMin: 390 });
+  });
+});
+
 describe("portalSummary reads", () => {
   test("goes to D1 with one batch and no separate queries", async () => {
     await portalSummary(); // settle the one-time schema check
