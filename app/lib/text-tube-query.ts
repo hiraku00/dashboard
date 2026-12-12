@@ -5,13 +5,7 @@
  *  loaded outside the Workers runtime at all, let alone unit tested under
  *  vitest's plain-Node "node" project. */
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "./sql-text.ts";
-
-// Deliberately not importing app/lib/text.ts's clean() here -- see the
-// matching comment in app/lib/watch-list-query.ts for why. Keep in sync with
-// clean() in app/lib/text.ts.
-function clean(value: unknown, max = 4000): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
+import { clean } from "./text.ts";
 
 export type VideosQuery = {
   q?: string | null;

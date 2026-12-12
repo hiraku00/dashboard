@@ -2,7 +2,8 @@
  *  日報(daily-report-store.ts)と違い解析・タグ付けはせず、原本の Markdown をそのまま置く。 */
 
 import { env } from "cloudflare:workers";
-import { isReportDate, MAX_MARKDOWN_BYTES, sha256Hex } from "./daily-report-store.ts";
+import { isReportDate, MAX_MARKDOWN_BYTES } from "./daily-report-store.ts";
+import { sha256Hex } from "./hash.ts";
 
 /** 1リクエストの件数の上限(1件は日報と同じ64KBまで。現状のサマリは5〜10KB) */
 export const MAX_SUMMARIES_PER_REQUEST = 20;

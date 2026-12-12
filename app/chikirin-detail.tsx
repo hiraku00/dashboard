@@ -50,7 +50,7 @@ export function ChikirinDetail({ id, initialProgram = null, initialError = "", b
         <header>
           <p className="chikirin-meta">
             <span>{program.noteByTarget ? "ちきりんのスレッド" : `スレッド: ${program.noteAuthor}`}</span>
-            <span>起票 <time dateTime={program.notePostedAt}>{formatPostedAt(program.notePostedAt, program.notePrecision)}</time></span>
+            <span>起票 <time dateTime={program.notePostedAt}>{formatPostedAt(program.notePostedAt)}</time></span>
             <span>コメント {program.commentCount} 件</span>
             <span>ちきりんのコメント {program.targetComments.length} 件</span>
           </p>
@@ -65,7 +65,7 @@ export function ChikirinDetail({ id, initialProgram = null, initialError = "", b
           <EditableBody noteId={program.noteId} text={program.noteBody} target="note" onSaved={setProgram} />
         </section>}
         {program.targetComments.map((comment) => <section className="chikirin-post is-comment" key={comment.id} aria-label="ちきりんのコメント">
-          <div className="chikirin-post-head"><strong className="chikirin-badge">{program.noteByTarget ? "本人コメント" : "ちきりんのコメント"}</strong><time dateTime={comment.postedAt}>{formatPostedAt(comment.postedAt, comment.precision)}</time></div>
+          <div className="chikirin-post-head"><strong className="chikirin-badge">{program.noteByTarget ? "本人コメント" : "ちきりんのコメント"}</strong><time dateTime={comment.postedAt}>{formatPostedAt(comment.postedAt)}</time></div>
           <EditableBody noteId={program.noteId} text={comment.bodyText} target={{ commentId: comment.id }} onSaved={setProgram} />
         </section>)}
         {program.involvement === "none" && <p className="empty-cell">ちきりんのコメントはありません。</p>}

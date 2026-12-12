@@ -2,7 +2,8 @@
  *  1回の env.DB.batch で、期間の日ごとの値・睡眠・体重(食事と共通の body_logs)と、最後に届いた時刻を読む。 */
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
-import { HEALTH_METRICS, shiftDay, type HealthMetricKey } from "@/app/lib/health-input";
+import { shiftDay } from "@/app/lib/day";
+import { HEALTH_METRICS, type HealthMetricKey } from "@/app/lib/health-input";
 
 export type HealthSleepView = {
   startAt: string; endAt: string; asleepMin: number;

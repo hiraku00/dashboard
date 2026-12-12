@@ -8,14 +8,10 @@
  *  name to this file's old one). */
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
+import { sha256Hex } from "@/app/lib/hash";
 
 export const R2_SOFT_LIMIT_BYTES = 8 * 1024 * 1024 * 1024;
 const MAX_OBJECT_BYTES = 25 * 1024 * 1024;
-
-export async function sha256(body: ArrayBuffer) {
-  const digest = await crypto.subtle.digest("SHA-256", body);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /** The SQL and row mapping behind currentStorageBytes(), exported so
  *  d1BackedUsage() can run the same statement inside its own batch without a
@@ -44,7 +40,7 @@ export async function putPortalObject(args: { key: string; body: ArrayBuffer; ca
   // The returned usedBytes is the new total, ready to pass to the next call.
   const usedBytes = args.knownUsedBytes ?? (await currentStorageBytes()).bytes;
   if (usedBytes - oldBytes + args.body.byteLength > R2_SOFT_LIMIT_BYTES) throw new Error("R2の安全上限（8GB）に達するため保存を停止しました。古い原本を整理してください。");
-  const digest = args.sha ?? await sha256(args.body);
+  const digest = args.sha ?? await sha256Hex(args.body);
   await env.FILES.put(args.key, args.body, { httpMetadata: { contentType: args.contentType, contentEncoding: args.key.endsWith(".gz") ? "gzip" : undefined } });
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO storage_objects (object_key, category, size_bytes, sha256, content_type, created_at, expires_at, deleted_at)

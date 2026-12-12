@@ -4,6 +4,7 @@
  *  書くのは変わった・新しいページだけを1回の DB.batch にまとめる(1回の呼び出しで50クエリまで、の無料枠に収まる件数。文の数が48を超えないよう、batch を分ける)。 */
 
 import { env } from "cloudflare:workers";
+import { sha256Hex } from "./hash.ts";
 import { OUTFIT_LAYERS, type Outfit } from "./outfit.ts";
 import { canonicalContent, normalizeMorningPage, type DrinkingInput, type DrinkingOnlyInput, type MorningPageInput } from "./morning-page-input.ts";
 
@@ -12,11 +13,6 @@ import { canonicalContent, normalizeMorningPage, type DrinkingInput, type Drinki
 const STATEMENTS_PER_BATCH = 48;
 
 export type MorningIngestResult = { date: string; status: "created" | "updated" | "skipped" | "error"; error?: string };
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 const upsertManual = (date: string, drinking: DrinkingInput, now: string) => env.DB.prepare(`INSERT INTO morning_drinking_manual (page_date,status,note,updated_at) VALUES (?,?,?,?)
   ON CONFLICT(page_date) DO UPDATE SET status=excluded.status,note=excluded.note,updated_at=excluded.updated_at`).bind(date, drinking.status, drinking.note, now);

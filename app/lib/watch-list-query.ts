@@ -7,17 +7,8 @@
 import { youTubeThumbnailFromLinks } from "./thumbnail.ts";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "./sql-text.ts";
 import { youTubeVideoId } from "./youtube.ts";
-import { canonicalUrl } from "./text.ts";
+import { canonicalUrl, clean } from "./text.ts";
 import { normalizeEpisodeTitle } from "./openchat-query.ts";
-
-// clean() below duplicates app/lib/text.ts's on purpose -- keep it in sync.
-// Cross-file imports do work here (thumbnail.ts above uses an explicit .ts
-// extension, which tsconfig's allowImportingTsExtensions permits and plain
-// Node's ESM resolver needs); this one-liner is just small enough that a
-// second copy is cheaper than another import.
-function clean(value: unknown, max = 4000): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
 
 export type ContentType = "text" | "audio" | "movie" | "other";
 export type WatchStatus = "backlog" | "in_progress" | "completed" | "dropped";

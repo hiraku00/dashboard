@@ -5,10 +5,11 @@
  *  form uses -- one place writing text_tube_video_revisions means the two
  *  callers cannot record it differently. */
 import { env } from "cloudflare:workers";
-import { putPortalObject, sha256 } from "@/app/lib/r2-storage";
+import { sha256Hex } from "@/app/lib/hash";
+import { putPortalObject } from "@/app/lib/r2-storage";
 
 export async function saveVideoDocument(videoId: string, body: ArrayBuffer) {
-  const hash = await sha256(body);
+  const hash = await sha256Hex(body);
   const key = `text-tube/videos/${videoId}/document-${hash.slice(0, 16)}.md`;
   const stored = await putPortalObject({
     key,

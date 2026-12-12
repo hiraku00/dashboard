@@ -8,6 +8,7 @@
 import { env } from "cloudflare:workers";
 import { PARSER_VERSION, parseDailyReport, type ParseStatus } from "./daily-report-parse.ts";
 import { tagDailyReport } from "./daily-report-tags.ts";
+import { sha256Hex } from "./hash.ts";
 
 /** 1リクエストの件数と1件の大きさの上限(現状の日報は最大約7KB) */
 export const MAX_REPORTS_PER_REQUEST = 20;
@@ -25,11 +26,6 @@ export type IngestResult = {
 };
 
 type StoredRow = { report_date: string; sha256: string; parse_status: ParseStatus; parse_warnings: string };
-
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /** 実在する YYYY-MM-DD か(2026-02-30 のような日付は通さない) */
 export function isReportDate(value: unknown): value is string {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { NUTRIENTS, NUTRIENT_KEYS, emptyNutrients, per100FromTotal, readNutrients, scaleNutrients, sumNutrients } from "../app/lib/meal-nutrients.ts";
-import { countsInTotals, dayTotals, itemTotals, mealFromRows, shiftDay } from "../app/lib/meal-model.ts";
+import { countsInTotals, dayTotals, itemTotals, mealFromRows } from "../app/lib/meal-model.ts";
+import { shiftDay } from "../app/lib/day.ts";
 
 const RICE = { ...emptyNutrients(), kcal: 156, carbs: 35.6, fiber: 0.3, sugar: 35.3, protein: 2.5 };
 

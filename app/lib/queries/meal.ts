@@ -4,9 +4,10 @@ import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
 import { buildDayStats, groupHistory, type DayStat, type HistoryItem } from "@/app/lib/meal-stats";
 import { targetRowFrom, type TargetRow } from "@/app/lib/meal-targets";
-import { mealFromRows, shiftDay, type BodyLog, type CustomFoodView, type MealRow, type MealView, type MealsModel, type MenuItemView, type MenuView } from "@/app/lib/meal-model";
+import { mealFromRows, type BodyLog, type CustomFoodView, type MealRow, type MealView, type MealsModel, type MenuItemView, type MenuView } from "@/app/lib/meal-model";
 import { NUTRIENT_COLUMNS, emptyNutrients, readNutrients, type Nutrients } from "@/app/lib/meal-nutrients";
-import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
+import { likePattern } from "@/app/lib/sql-text";
+import { shiftDay } from "@/app/lib/day";
 
 const INBOX_LIMIT = 20;
 const RECENT_PLACES_LIMIT = 20;
@@ -122,7 +123,7 @@ export type FoodHit = { foodCode: string; name: string; per100: Nutrients | null
 /** 成分表の食品を名前で探す(品目を足すときの候補) */
 export async function searchFoods(term: string): Promise<FoodHit[]> {
   await ensureSchema({ seed: false });
-  const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const pattern = likePattern(term);
   const rows = (await env.DB.prepare("SELECT * FROM food_composition WHERE name LIKE ? ESCAPE '\\' ORDER BY (source = 'custom') DESC, length(name), food_code LIMIT 20").bind(pattern).all<MealRow>()).results ?? [];
   return rows.map((row) => ({ foodCode: String(row.food_code), name: String(row.name), per100: readNutrients(row), custom: row.source === "custom", note: String(row.note ?? "") }));
 }
@@ -156,7 +157,7 @@ const HISTORY_ROW_LIMIT = 300;
 export async function historyItems(today: string, mealType: string, term: string, withParts = false): Promise<HistoryItem[]> {
   await ensureSchema({ seed: false });
   const since = shiftDay(today, -HISTORY_DAYS);
-  const pattern = `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const pattern = likePattern(term);
   const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, i.source, i.ingredients, m.eaten_at
       FROM meals m JOIN meal_items i ON i.meal_id = m.id
       WHERE m.status = 'confirmed' AND m.deleted_at IS NULL AND m.day >= ?1 AND m.day <= ?2

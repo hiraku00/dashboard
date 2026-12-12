@@ -165,12 +165,6 @@ export function dayTotals(meals: Pick<MealView, "status" | "totals">[]): Nutrien
 }
 
 /** 日付(YYYY-MM-DD)を日数ずらす(カレンダー上の計算なので、タイムゾーンは関係しない) */
-export function shiftDay(day: string, days: number): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
 export function timeLabel(eatenAt: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(eatenAt));
 }

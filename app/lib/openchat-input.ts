@@ -2,6 +2,7 @@
  *  D1にもcloudflare:workersにも触れない純粋なロジックなので、vitestの "node" project で
  *  そのままテストできる(app/lib/watch-list-item-input.ts と同じ理由)。設計は
  *  docs/chikirin-openchat.md。 */
+import { clean } from "./text.ts";
 
 export const MAX_NOTES_PER_REQUEST = 10;
 export const MAX_COMMENTS_PER_NOTE = 60;
@@ -25,10 +26,6 @@ export type NoteInput = {
   postedAtRaw: string; commentCount: number; needsRecheck: boolean; firstSeenAt: string; lastCheckedAt: string;
   deletedAt: string | null; comments: CommentInput[];
 };
-
-function clean(value: unknown, max = 4000): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
 
 /** 本文は前後の空白と行末の空白だけ整える(段落の空行は残す)。 */
 export function cleanBody(value: unknown): string {

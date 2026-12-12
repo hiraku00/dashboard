@@ -1,6 +1,6 @@
 import { PortalHeader } from "../portal-nav";
 import { HEALTH_RANGES, HealthView, type HealthRange } from "../health-view";
-import { shiftDay } from "@/app/lib/health-input";
+import { shiftDay } from "@/app/lib/day";
 import { healthModel, type HealthModel } from "@/app/lib/queries/health";
 import { todoDate } from "@/app/lib/todo-date";
 

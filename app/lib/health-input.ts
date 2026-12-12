@@ -4,6 +4,7 @@
  *  ショートカットは値を文字列で送ってくることがある("8,123"・"6.1 km"・空文字)。数として読めない値と空は「届いていない」とし、
  *  保存済みの値を消さない。睡眠は、ヘルスケアの記録(区間と段階)をそのまま受け取り、ここで1晩の形にまとめる。 */
 
+import { shiftDay } from "./day";
 import { todoDate } from "./todo-date";
 
 /** 1日1つの数値で持つ項目。key は D1 の health_daily.metric */
@@ -391,12 +392,6 @@ export function parseHealthPayload(body: unknown, now = new Date()): { ok: true;
   const sleepFrom = isHealthDay(raw.sleepFrom) ? raw.sleepFrom : days.length ? days.map((entry) => entry.day).sort()[0] : null;
   const nights = buildSleepNights(samples).filter((night) => night.day <= latest && (!sleepFrom || night.day >= sleepFrom));
   return { ok: true, payload: { days, nights, warnings } };
-}
-
-export function shiftDay(day: string, delta: number): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + delta);
-  return date.toISOString().slice(0, 10);
 }
 
 export function minutesLabel(minutes: number | null): string {

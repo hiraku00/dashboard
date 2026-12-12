@@ -3,7 +3,7 @@
 import type { MenuItemView } from "./meal-model.ts";
 import { MEAL_TYPES, type MealType } from "./meal-input.ts";
 import { emptyNutrients, readNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
-import { shiftDay } from "./meal-model.ts";
+import { shiftDay } from "./day.ts";
 
 export const STATS_MAX_DAYS = 92;
 

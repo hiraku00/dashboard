@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import {
-  buildProgramsFilter, formatPostedAt, isWatchCompleted, KIND_CONDITIONS, programCountsSql, matchWatched, watchedKey, likePattern, parseKind, parseSort, parseWatch, programsOrderBy, resolveThumbnails, thumbnailSourceUrl, toProgram, MAX_PAGE, PAGE_SIZE,
+  buildProgramsFilter, formatPostedAt, isWatchCompleted, KIND_CONDITIONS, programCountsSql, matchWatched, watchedKey, parseKind, parseSort, parseWatch, programsOrderBy, resolveThumbnails, thumbnailSourceUrl, toProgram, MAX_PAGE, PAGE_SIZE,
 } from "../app/lib/openchat-query.ts";
+import { likePattern } from "../app/lib/sql-text.ts";
 
 // vinextの静的解析は searchParams の読み取りだけでは動的ページと判定しない(実機で確認:
 // ビルドが app/chikirin/page.tsx を "?"(未分類)にし、SSRのISRキャッシュがパス名だけで
@@ -149,9 +150,9 @@ describe("toProgram", () => {
 
 describe("formatPostedAt", () => {
   test("shows Japan time", () => {
-    expect(formatPostedAt("2026-09-23T12:46:00Z", "exact")).toBe("09.23 21:46");
-    expect(formatPostedAt("2026-09-23T16:00:00Z", "approx_hour")).toBe("09.24 01:00");
-    expect(formatPostedAt("nope", "exact")).toBe("");
+    expect(formatPostedAt("2026-09-23T12:46:00Z")).toBe("09.23 21:46");
+    expect(formatPostedAt("2026-09-23T16:00:00Z")).toBe("09.24 01:00");
+    expect(formatPostedAt("nope")).toBe("");
   });
 });
 
