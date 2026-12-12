@@ -312,8 +312,8 @@ function D1DataTable({ d1Query }: { d1Query: D1BackedUsage }) {
             return (
               <Fragment key={tab}>
                 <tr className="usg-tab-row usg-tab-head">
-                  <th scope="rowgroup" id={`usg-tab-${tab}`}>{tab}</th>
-                  <td />
+                  {/* 件数は小計しないので、空いた件数の列まで名前を広げる(スマホ幅で名前が折り返さないように) */}
+                  <th scope="rowgroup" id={`usg-tab-${tab}`} colSpan={2}>{tab}</th>
                   {cells(subtotal, baseSubtotal)}
                 </tr>
                 {entries.map(({ row, entry }) => (
