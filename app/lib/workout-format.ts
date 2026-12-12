@@ -1,5 +1,5 @@
 /** 筋トレ記録の表示の部品(docs/workout-log-design.md §8)。クライアントからも読めるよう、D1 は使わない。 */
-import { shiftDay } from "./health-input";
+import { shiftDay } from "./day";
 import { bangkokDay } from "./workout-stats";
 
 export { shiftDay, bangkokDay };

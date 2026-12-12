@@ -4,7 +4,7 @@
  *  日報の6節目は、日報のある期間のページを補うために読む(app/lib/morning-page-model.ts の冒頭)。 */
 import { env } from "cloudflare:workers";
 import { ensureSchema } from "@/db";
-import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "@/app/lib/sql-text";
+import { likePattern } from "@/app/lib/sql-text";
 import { OUTFIT_COLUMNS, OUTFIT_SOURCE, hasOutfit, outfitFromRow } from "@/app/lib/outfit";
 import type { DrinkingRow, HabitRow } from "@/app/lib/morning-habits";
 import { HABIT_KEYS, type HabitKey } from "@/app/lib/morning-page-input";
@@ -29,10 +29,6 @@ function stringList(raw: unknown): string[] {
   }
 }
 
-/** LIKE の特殊文字(% _ \)を文字として扱い、D1 の50バイト上限に収める */
-function likePattern(term: string): string {
-  return `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
 
 /** 6節目のうち「### 気になったこと・持ち越し」から後だけ(検索は、ここしか使わない) */
 const NOTES_PART = "substr(reflection, instr(reflection, '### 気にな'))";

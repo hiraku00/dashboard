@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { MEAL_TYPES, MEAL_TYPE_LABEL } from "./lib/meal-input";
-import { shiftDay, type BodyLog } from "./lib/meal-model";
+import { shiftDay } from "./lib/day";
+import type { BodyLog } from "./lib/meal-model";
 import { NUTRIENTS, type NutrientKey } from "./lib/meal-nutrients";
 import { averageOver, dayRange, mealTypeShares, outShare, weeklyAverages, type DayStat } from "./lib/meal-stats";
 import { dailyTargets, targetRowFrom, targetStatus, type TargetRow } from "./lib/meal-targets";

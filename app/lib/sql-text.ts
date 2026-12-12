@@ -49,3 +49,9 @@ export const MAX_LIKE_TERM_BYTES = 48;
 export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;
 }
+
+/** `%term%` の LIKE パターン(ESCAPE '\\' と組で使う)。term は D1 の上限に収まるよう
+ *  MAX_LIKE_TERM_BYTES に切り詰め、\ % _ はエスケープする。 */
+export function likePattern(term: string): string {
+  return `%${truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}

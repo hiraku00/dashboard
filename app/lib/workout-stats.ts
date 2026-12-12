@@ -1,5 +1,6 @@
 /** 筋トレ記録の集計(docs/workout-log-design.md §4.4)。アプリ(Workout.swift・WorkoutExercise.swift・WorkoutViewModel.estimateOneRM)と
  *  同じ定義にしてある。同期と Web の保存の両方がここを通る。純粋関数で、D1 は使わない。 */
+import { sha256Hex } from "./hash";
 import type { WorkoutDto, WorkoutExerciseDto, WorkoutSetDto } from "./workout-model";
 
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -94,7 +95,5 @@ export function canonicalWorkout(workout: WorkoutDto): string {
 }
 
 export async function contentHash(workout: WorkoutDto): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalWorkout(workout));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(canonicalWorkout(workout));
 }

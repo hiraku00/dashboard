@@ -3,10 +3,10 @@
  *
  *  一覧には全スレッドを出す(ちきりんが関わるかどうかは involvement で示す)。
  *  ちきりん以外のコメント本文は、ここのどの関数の出力にも含めない。 */
-import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes } from "./sql-text.ts";
+import { likePattern } from "./sql-text.ts";
 import { metaFromRow, type Meta } from "./openchat-meta.ts";
 import { youTubeThumbnailFromLinks } from "./thumbnail.ts";
-import { canonicalUrl } from "./text.ts";
+import { canonicalUrl, clean } from "./text.ts";
 
 export const PAGE_SIZE = 10;
 export const MAX_PAGE = 10000;
@@ -23,10 +23,6 @@ export function parseWatch(value: unknown): ProgramWatch {
   return value === "unwatched" ? "unwatched" : "all";
 }
 
-function clean(value: unknown, max = 200): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
-
 const KINDS: ProgramKind[] = ["all", "involved", "thread", "comment", "none"];
 
 /** 並び順。posted: スレッドの起票日時が新しい順(既定)。latest: ちきりんの最新の投稿(コメント、なければスレッド自身)が新しい順。 */
@@ -41,11 +37,6 @@ export function parseKind(value: unknown): ProgramKind {
   return (KINDS as string[]).includes(value as string) ? (value as ProgramKind) : "all";
 }
 
-/** LIKEの特殊文字(% _ \)を文字として扱う。 */
-export function likePattern(term: string): string {
-  const safe = truncateUtf8Bytes(term, MAX_LIKE_TERM_BYTES).replace(/[\\%_]/g, (c) => `\\${c}`);
-  return `%${safe}%`;
-}
 
 /** kind ごとの関わり方の条件(SQL)。一覧の絞り込み(buildProgramsFilter)と件数(programCountsSql)の両方がこれを使うので、数字と一覧がずれない。all は条件なし。 */
 export const KIND_CONDITIONS: Record<Exclude<ProgramKind, "all">, string> = {
@@ -199,13 +190,12 @@ export function programIssues(note: Record<string, unknown>): string[] {
 }
 
 /** 画面の日時表示(日本時間). "09.23 21:46"(mm.dd hh:mm。データは年つきのUTCで持ち、表示だけ年を省く)。 */
-export function formatPostedAt(postedAt: string, precision: string): string {
+export function formatPostedAt(postedAt: string): string {
   const date = new Date(postedAt);
   if (Number.isNaN(date.getTime())) return "";
   const jst = new Date(date.getTime() + 9 * 3600 * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
-  const text = `${pad(jst.getUTCMonth() + 1)}.${pad(jst.getUTCDate())} ${pad(jst.getUTCHours())}:${pad(jst.getUTCMinutes())}`;
-  return text;
+  return `${pad(jst.getUTCMonth() + 1)}.${pad(jst.getUTCDate())} ${pad(jst.getUTCHours())}:${pad(jst.getUTCMinutes())}`;
 }
 
 /** Watch List での登録状況: url=保存URL、title=項目名、count=項目数、status=同じリンクの項目のうち最も進んだ状態(完了 > 鑑賞中 > 未着手 > 見送り)、watchedOn=完了日。 */

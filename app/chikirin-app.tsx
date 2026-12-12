@@ -7,7 +7,7 @@ import { PortalHeader } from "./portal-nav";
 import { readErrorMessage, readJson } from "./lib/json";
 import { displayLinkLabel, inferBroadcaster, siteOf } from "./lib/openchat-meta.ts";
 import { ChipGroup, CountFilter, EmptyState, ListHeading, Pagination } from "./list-ui";
-import { formatPostedAt, watchedKey, type Program, type ProgramCounts, type ProgramKind, type ProgramSort, type ProgramWatch, type WatchedInfo, type WatchedLinks } from "./lib/openchat-query.ts";
+import { formatPostedAt, watchedKey, type Program, type ProgramCounts, type ProgramKind, type ProgramSort, type ProgramWatch, type WatchedLinks } from "./lib/openchat-query.ts";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes, utf8ByteLength } from "./lib/sql-text.ts";
 import { watchListSearchTerm } from "./lib/text.ts";
 import { useLatestRequest } from "./lib/use-latest-request";
@@ -29,7 +29,7 @@ const runStatusLabel: Record<string, string> = { success: "成功", partial: "�
 function runLine(run: RunSummary) {
   if (!run) return "まだ同期されていません。Macで collector/line_openchat の同期を実行してください。";
   const stamp = new Date(run.startedAt);
-  const when = Number.isNaN(stamp.getTime()) ? "" : formatPostedAt(stamp.toISOString().replace(/\.\d+Z$/, "Z"), "exact");
+  const when = Number.isNaN(stamp.getTime()) ? "" : formatPostedAt(stamp.toISOString().replace(/\.\d+Z$/, "Z"));
   return `最後の取得: ${when} JST（${runStatusLabel[run.status] ?? run.status}）${run.newPrograms === undefined ? "" : `・新着 ${run.newPrograms} 番組（新しいスレッド、またはちきりんの新しい投稿が見つかった番組。一覧の「新着」）`}`;
 }
 
@@ -243,8 +243,8 @@ export function ChikirinApp({ initialPage = null, initialRun = null, initialCoun
                 return <><Link className={title ? "chikirin-row-title" : "chikirin-row-title is-unset"} href={`/chikirin/${encodeURIComponent(program.noteId)}${listQuerySuffix}`} prefetch={false} title={title || "タイトル未設定"}>{isNew(program, initialRun) && <span className="chikirin-new" title="最後の取得で、新しいスレッド、またはちきりんの新しい投稿が見つかりました">新着</span>}{title || "（タイトル未設定）"}</Link>{head && <p className="description" title={head}>{head.slice(0, 140)}</p>}</>;
               })()}</td>
               <td className={program.noteByTarget ? "owner-cell is-target" : "owner-cell"}>{program.noteByTarget ? "ちきりん" : program.noteAuthor}</td>
-              <td className="date-cell is-posted"><time dateTime={program.notePostedAt}>{formatPostedAt(program.notePostedAt, program.notePrecision)}</time></td>
-              <td className="date-cell is-latest">{program.latestAt ? <time dateTime={program.latestAt}>{formatPostedAt(program.latestAt, program.latestPrecision)}</time> : <span className="empty-cell">—</span>}</td>
+              <td className="date-cell is-posted"><time dateTime={program.notePostedAt}>{formatPostedAt(program.notePostedAt)}</time></td>
+              <td className="date-cell is-latest">{program.latestAt ? <time dateTime={program.latestAt}>{formatPostedAt(program.latestAt)}</time> : <span className="empty-cell">—</span>}</td>
               <td className="num-cell is-total">{program.commentCount}</td>
               <td className={program.targetComments.length > 0 ? "num-cell is-target-count is-hit" : "num-cell is-target-count"}>{program.involvement === "none" ? <span className="empty-cell">—</span> : program.targetComments.length}</td>
               <td className="status-cell center">{program.issues.length > 0 ? <span className="chikirin-issue" title={program.issues.join("\n")}>要確認</span> : <span className="empty-cell" title="取得に問題はありません">OK</span>}</td>

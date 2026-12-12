@@ -62,7 +62,7 @@ export function PortalHome({
         every portal visit. */}
     <section className="portal-cards" aria-label="機能一覧">
       <Link className="portal-card portal-card-watch" href="/watch-list" prefetch={false}><h2>Watch List</h2><strong>{state?.watch.total ?? "—"}<small> 件</small></strong><p>{state ? `${state.watch.completed}件完了` : "読み込み中"}</p></Link>
-      <Link className="portal-card portal-card-openchat" href="/chikirin" prefetch={false}><h2>ちきりんオプチャ</h2><strong>{state?.openchat?.total ?? "—"}<small> 番組</small></strong><p>{state ? (state.openchat?.latestPostedAt ? `最新 ${formatPostedAt(state.openchat.latestPostedAt, "exact")}` : "同期待ち") : "読み込み中"}</p></Link>
+      <Link className="portal-card portal-card-openchat" href="/chikirin" prefetch={false}><h2>ちきりんオプチャ</h2><strong>{state?.openchat?.total ?? "—"}<small> 番組</small></strong><p>{state ? (state.openchat?.latestPostedAt ? `最新 ${formatPostedAt(state.openchat.latestPostedAt)}` : "同期待ち") : "読み込み中"}</p></Link>
       <Link className="portal-card portal-card-text" href="/text-tube" prefetch={false}><h2>TextTube</h2><strong>{state?.textTube.total ?? "—"}<small> 本</small></strong><p>{state?.textTube.latest?.title ?? (state ? "" : "読み込み中")}</p></Link>
       <Link className="portal-card portal-card-asset" href="/manage-asset" prefetch={false}><h2>Manage Asset</h2><strong>{state ? usd.format(state.assets.totalUsd) : "—"}</strong><p>{state ? `${yen.format(state.assets.totalJpy)}円` : "読み込み中"}</p></Link>
       <Link className="portal-card portal-card-todo" href="/todo" prefetch={false}><h2>To Do</h2><strong>{state?.todo.total ?? "—"}<small> 件</small></strong><p>{state ? `${state.todo.completed}件完了` : "読み込み中"}</p></Link>
