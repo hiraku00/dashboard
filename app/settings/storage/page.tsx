@@ -1,4 +1,4 @@
-import { Suspense, cache, type ReactNode } from "react";
+import { Fragment, Suspense, cache, type ReactNode } from "react";
 import { PortalHeader } from "../../portal-nav";
 import { dailyResetWindows } from "../../lib/usage-window";
 import { R2_SOFT_LIMIT_BYTES } from "@/app/lib/r2-storage";
@@ -35,21 +35,29 @@ function sortR2Categories(rows: Record<string, unknown>[]): Record<string, unkno
   return [...rows].sort((a, b) => rank(a) - rank(b) || Number(b.bytes) - Number(a.bytes));
 }
 
-/** 主な保存データの行(D1)。名前は1行に収まる短さにする。records の無い行(台帳など)は件数を持たない。 */
-const D1_ROWS: Array<{ group: UsageGroupKey; name: string; records?: keyof D1BackedUsage["databaseRecords"]; unit?: string }> = [
-  { group: "watchList", name: "Watch List", records: "watchList" },
-  { group: "openchatNotes", name: "オプチャ ノート", records: "openchatNotes" },
-  { group: "openchatComments", name: "オプチャ コメント", records: "openchatComments" },
-  { group: "textTube", name: "TextTube 動画", records: "textTube" },
-  { group: "manageAsset", name: "Manage Asset（ウォレット1）", records: "manageAsset" },
-  { group: "manageAssetWallet2", name: "Manage Asset（ウォレット2）", records: "manageAssetWallet2" },
-  { group: "todoTasks", name: "To Do タスク", records: "todoTasks" },
-  { group: "dailyReports", name: "作業日報", records: "dailyReports", unit: "日分" },
-  { group: "morningPages", name: "モーニングページ", records: "morningPages", unit: "ページ" },
-  { group: "meals", name: "食事（記録・成分表）" },
-  { group: "workouts", name: "筋トレ" },
-  { group: "health", name: "ヘルスケア" },
-  { group: "system", name: "台帳・同期の記録など" },
+type D1Row = { group: UsageGroupKey; name: string; records?: keyof D1BackedUsage["databaseRecords"]; unit?: string };
+
+/** 主な保存データの行(D1)を、画面上部のタブごとにまとめる。並びはタブの順(app/portal-nav.tsx)。
+ *  行が2つ以上あるタブは、タブ名の見出し行(容量の小計つき)の下に短い名前で並べる。1行だけのタブはその行だけ出す。
+ *  名前は1行に収まる短さにする。records の無い行(台帳など)は件数を持たない。 */
+const D1_TABS: Array<{ tab: string; rows: D1Row[] }> = [
+  { tab: "Watch List", rows: [{ group: "watchList", name: "Watch List", records: "watchList" }] },
+  { tab: "ちきりんオプチャ", rows: [
+    { group: "openchatNotes", name: "ノート", records: "openchatNotes" },
+    { group: "openchatComments", name: "コメント", records: "openchatComments" },
+  ] },
+  { tab: "TextTube", rows: [{ group: "textTube", name: "TextTube 動画", records: "textTube" }] },
+  { tab: "Manage Asset", rows: [
+    { group: "manageAsset", name: "ウォレット1", records: "manageAsset" },
+    { group: "manageAssetWallet2", name: "ウォレット2", records: "manageAssetWallet2" },
+  ] },
+  { tab: "To Do", rows: [{ group: "todoTasks", name: "To Do タスク", records: "todoTasks" }] },
+  { tab: "日報", rows: [{ group: "dailyReports", name: "作業日報", records: "dailyReports", unit: "日分" }] },
+  { tab: "モーニングページ", rows: [{ group: "morningPages", name: "モーニングページ", records: "morningPages", unit: "ページ" }] },
+  { tab: "食事", rows: [{ group: "meals", name: "食事（記録・成分表）" }] },
+  { tab: "筋トレ", rows: [{ group: "workouts", name: "筋トレ" }] },
+  { tab: "ヘルスケア", rows: [{ group: "health", name: "ヘルスケア" }] },
+  { tab: "その他", rows: [{ group: "system", name: "台帳・同期の記録など" }] },
 ];
 
 // Server Component (Issue #72). d1BackedUsage() は D1 への直接クエリ(速い)なので
@@ -275,16 +283,47 @@ function D1DataTable({ d1Query }: { d1Query: D1BackedUsage }) {
           <tr><th scope="col">データ</th><th scope="col">件数</th>{measured && <th scope="col">容量</th>}{growthHeader && <th scope="col">{growthHeader}</th>}</tr>
         </thead>
         <tbody>
-          {D1_ROWS.filter((row) => row.records || measured).map((row) => {
-            const entry = usage.groups.find((candidate) => candidate.key === row.group);
-            const bytes = entry?.bytes ?? 0;
-            return (
-              <tr key={row.group}>
-                <th scope="row">{row.name}</th>
-                <td>{row.records ? `${count.format(d1Query.databaseRecords[row.records])}${row.unit ?? ""}` : "—"}</td>
+          {D1_TABS.map(({ tab, rows }) => {
+            const shown = rows.filter((row) => row.records || measured);
+            if (!shown.length) return null;
+            const entries = shown.map((row) => ({ row, entry: usage.groups.find((candidate) => candidate.key === row.group) }));
+            const cells = (bytes: number, baseBytes: number | null | undefined) => (
+              <>
                 {measured && <td>{formatBytes(bytes)}</td>}
-                {growthHeader && <td className="usg-delta">{entry?.baseBytes != null ? formatBytesDelta(bytes - entry.baseBytes) : "—"}</td>}
-              </tr>
+                {growthHeader && <td className="usg-delta">{baseBytes != null ? formatBytesDelta(bytes - baseBytes) : "—"}</td>}
+              </>
+            );
+            const recordCell = (row: D1Row) => <td>{row.records ? `${count.format(d1Query.databaseRecords[row.records])}${row.unit ?? ""}` : "—"}</td>;
+            if (entries.length === 1) {
+              const { row, entry } = entries[0];
+              return (
+                <tr key={tab} className="usg-tab-row">
+                  <th scope="row">{row.name}</th>
+                  {recordCell(row)}
+                  {cells(entry?.bytes ?? 0, entry?.baseBytes)}
+                </tr>
+              );
+            }
+            // タブの小計。比べる日の値が1つでも無ければ増加は出さない
+            const subtotal = entries.reduce((sum, { entry }) => sum + (entry?.bytes ?? 0), 0);
+            const baseSubtotal = entries.every(({ entry }) => entry?.baseBytes != null)
+              ? entries.reduce((sum, { entry }) => sum + (entry?.baseBytes ?? 0), 0)
+              : null;
+            return (
+              <Fragment key={tab}>
+                <tr className="usg-tab-row usg-tab-head">
+                  <th scope="rowgroup" id={`usg-tab-${tab}`}>{tab}</th>
+                  <td />
+                  {cells(subtotal, baseSubtotal)}
+                </tr>
+                {entries.map(({ row, entry }) => (
+                  <tr key={row.group} className="usg-tab-child">
+                    <th scope="row" headers={`usg-tab-${tab}`}>{row.name}</th>
+                    {recordCell(row)}
+                    {cells(entry?.bytes ?? 0, entry?.baseBytes)}
+                  </tr>
+                ))}
+              </Fragment>
             );
           })}
         </tbody>

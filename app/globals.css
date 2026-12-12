@@ -1087,6 +1087,12 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
 .usg-table tbody tr:last-child :is(th,td){border-bottom:0}
 .usg-table tfoot :is(th,td){border-top:1px solid var(--line-strong);border-bottom:0;font-weight:700}
 .usg-delta{color:var(--muted)}
+/* 主な保存データの表は、タブごとの区切りに少し濃い線を引く。2行以上のタブは見出し行(小計)の下に字下げして並べる */
+.usg-table .usg-tab-row:not(:first-child) :is(th,td){border-top:1px solid var(--line-strong)}
+.usg-table .usg-tab-head :is(th,td){border-bottom:0;padding-bottom:4px;font-weight:700}
+.usg-table .usg-tab-child :is(th,td){border-bottom:0;padding-top:4px;padding-bottom:4px}
+.usg-table .usg-tab-child :is(th,td):first-child{padding-left:34px;color:var(--muted)}
+.usg-table .usg-tab-child:has(+ .usg-tab-row) :is(th,td),.usg-table .usg-tab-child:last-child :is(th,td){padding-bottom:8px}
 .usg-facts{margin:0;padding:4px 0}
 .usg-facts>div{display:flex;justify-content:space-between;gap:12px;padding:7px 18px;font-size:13px}
 .usg-facts dt{color:var(--muted)}
@@ -1116,6 +1122,7 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
   .usg-card-heading,.usg-facts>div,.usg-measure-row,.usg-more,.usg-empty{padding-inline:14px}
   .usg-table :is(th,td){padding-right:10px}
   .usg-table :is(th,td):first-child{padding-left:14px}
+  .usg-table .usg-tab-child :is(th,td):first-child{padding-left:28px}
   .usg-measure-row{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){.usg-bar span{transition:none}}
