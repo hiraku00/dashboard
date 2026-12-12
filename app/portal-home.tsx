@@ -14,10 +14,19 @@ type DashboardState = {
   openchat?: { total: number; latestPostedAt: string | null };
   dailyReport?: { total: number; latestDate: string | null; weekDays?: number; weekMinutes?: number };
   meals?: { todayCount: number; todayKcal: number; unconfirmed: number };
+  morningPage?: { total: number; latestDate: string | null };
+  workouts?: { weekCount: number; latestDate: string | null };
+  health?: { stepsDay: string | null; steps: number | null; sleepDay: string | null; asleepMin: number | null };
 };
 
 /** `2026-10-21` → `10/21(水)`。日付の文字列だけで計算する(タイムゾーンの影響を受けない)。 */
 const shortReportDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}(${weekdayLabel(date)})`;
+
+/** ヘルスケアのカードの補足: 最後に届いた日と、睡眠。 */
+function healthNote(health: NonNullable<DashboardState["health"]>) {
+  const parts = [health.stepsDay ? shortReportDate(health.stepsDay) : null, health.asleepMin != null ? `睡眠 ${formatMinutes(health.asleepMin)}` : null].filter(Boolean);
+  return parts.length ? parts.join("・") : "受け取り待ち";
+}
 
 const yen = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 0 });
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -67,7 +76,10 @@ export function PortalHome({
       <Link className="portal-card portal-card-asset" href="/manage-asset" prefetch={false}><h2>Manage Asset</h2><strong>{state ? usd.format(state.assets.totalUsd) : "—"}</strong><p>{state ? `${yen.format(state.assets.totalJpy)}円` : "読み込み中"}</p></Link>
       <Link className="portal-card portal-card-todo" href="/todo" prefetch={false}><h2>To Do</h2><strong>{state?.todo.total ?? "—"}<small> 件</small></strong><p>{state ? `${state.todo.completed}件完了` : "読み込み中"}</p></Link>
       <Link className="portal-card portal-card-daily" href="/daily-report" prefetch={false}><h2>日報</h2><strong>{state?.dailyReport?.weekDays ? formatMinutes((state.dailyReport.weekMinutes ?? 0) / state.dailyReport.weekDays) : "—"}<small> /日</small></strong><p>{state ? (state.dailyReport?.latestDate ? `今週 ${state.dailyReport.weekDays ?? 0}日分の1日平均・最新 ${shortReportDate(state.dailyReport.latestDate)}` : "取り込み待ち") : "読み込み中"}</p></Link>
+      <Link className="portal-card portal-card-morning" href="/morning-page" prefetch={false}><h2>モーニングページ</h2><strong>{state?.morningPage?.total ?? "—"}<small> ページ</small></strong><p>{state ? (state.morningPage?.latestDate ? `最新 ${shortReportDate(state.morningPage.latestDate)}` : "取り込み待ち") : "読み込み中"}</p></Link>
       <Link className="portal-card portal-card-meals" href="/meals" prefetch={false}><h2>食事</h2><strong>{state?.meals ? state.meals.todayKcal : "—"}<small> kcal</small></strong><p>{state ? (state.meals?.todayCount ? `今日 ${state.meals.todayCount}食${state.meals.unconfirmed ? `・確認待ち ${state.meals.unconfirmed}件` : ""}` : "今日はまだ記録なし") : "読み込み中"}</p></Link>
+      <Link className="portal-card portal-card-workouts" href="/workouts" prefetch={false}><h2>筋トレ</h2><strong>{state?.workouts ? state.workouts.weekCount : "—"}<small> 回</small></strong><p>{state ? (state.workouts?.latestDate ? `今週・最新 ${shortReportDate(state.workouts.latestDate)}` : "同期待ち") : "読み込み中"}</p></Link>
+      <Link className="portal-card portal-card-health" href="/health" prefetch={false}><h2>ヘルスケア</h2><strong>{state?.health?.steps != null ? yen.format(state.health.steps) : "—"}<small> 歩</small></strong><p>{state ? (state.health ? healthNote(state.health) : "受け取り待ち") : "読み込み中"}</p></Link>
       <Link className="portal-card" href="/settings/storage" prefetch={false}><h2>使用量</h2><strong>R2 / D1</strong><p>保存容量・DB利用量・TextTube字幕API</p></Link>
     </section>
   </main>;

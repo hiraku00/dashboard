@@ -56,9 +56,15 @@ export async function portalSummary(assetDb: D1Database = env.DB): Promise<Porta
         COALESCE(SUM(CASE WHEN status IN ('ready','confirmed') THEN json_extract(totals,'$.kcal') END),0) AS kcal,
         COALESCE(SUM(CASE WHEN status <> 'confirmed' THEN 1 ELSE 0 END),0) AS unconfirmed
       FROM meals WHERE day = ? AND deleted_at IS NULL`).bind(todoDate()),
+    env.DB.prepare("SELECT COUNT(*) AS count, MAX(page_date) AS latest_date FROM morning_pages"),
+    // 筋トレ: /workouts と同じく、記録中(is_active=1)と削除済みは数えない
+    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN day BETWEEN ? AND ? THEN 1 ELSE 0 END),0) AS week_count, MAX(day) AS latest_date
+      FROM workouts WHERE deleted_at IS NULL AND is_active = 0`).bind(week[0], week[6]),
+    env.DB.prepare("SELECT day, value FROM health_daily WHERE metric = 'steps' ORDER BY day DESC LIMIT 1"),
+    env.DB.prepare("SELECT day, asleep_min FROM health_sleep ORDER BY day DESC LIMIT 1"),
     ...(sameDb ? assetStatements(env.DB) : []),
   ]), sameDb ? Promise.resolve(null) : assetDb.batch<Record<string, unknown>>(assetStatements(assetDb))]);
-  const [watch, completed, textTube, latestVideo, todoTotal, todoCompleted, openchat, dailyReport, dailyReportWeek, meals, ...sameDbAssets] = mainResults;
+  const [watch, completed, textTube, latestVideo, todoTotal, todoCompleted, openchat, dailyReport, dailyReportWeek, meals, morningPage, workouts, healthSteps, healthSleep, ...sameDbAssets] = mainResults;
   const [latestAsset, sources, latestSnapshotResult] = separateAssetResults ?? sameDbAssets;
   const latestSnapshots = (latestSnapshotResult.results ?? []) as Array<Record<string, unknown>>;
   const totals = assetTotals(latestSnapshots);
@@ -76,5 +82,13 @@ export async function portalSummary(assetDb: D1Database = env.DB): Promise<Porta
       weekMinutes: number(dailyReportWeek, "minutes"),
     },
     meals: { todayCount: number(meals, "count"), todayKcal: Math.round(number(meals, "kcal")), unconfirmed: number(meals, "unconfirmed") },
+    morningPage: { total: number(morningPage, "count"), latestDate: (morningPage.results?.[0]?.latest_date as string | null | undefined) ?? null },
+    workouts: { weekCount: number(workouts, "week_count"), latestDate: (workouts.results?.[0]?.latest_date as string | null | undefined) ?? null },
+    health: {
+      stepsDay: (healthSteps.results?.[0]?.day as string | undefined) ?? null,
+      steps: healthSteps.results?.[0] ? Math.round(Number(healthSteps.results[0].value)) : null,
+      sleepDay: (healthSleep.results?.[0]?.day as string | undefined) ?? null,
+      asleepMin: healthSleep.results?.[0] ? Number(healthSleep.results[0].asleep_min) : null,
+    },
   };
 }
