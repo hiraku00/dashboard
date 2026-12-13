@@ -39,12 +39,13 @@ describe("history", () => {
   test("groups the same name, keeping the latest amount, most frequent first", () => {
     const per100 = emptyNutrients();
     const rows = [
-      { id: "a", name: "ご飯", grams: 200, per100, eatenAt: "2026-11-03T12:00" },
+      { id: "a", name: "ご飯", grams: 200, per100, eatenAt: "2026-11-03T12:00", placeKind: "home", placeName: "", placeUrl: "" },
       { id: "b", name: "納豆", grams: 50, per100, eatenAt: "2026-11-02T12:00" },
-      { id: "c", name: "ご飯", grams: 150, per100, eatenAt: "2026-11-01T12:00" },
+      { id: "c", name: "ご飯", grams: 150, per100, eatenAt: "2026-11-01T12:00", placeKind: "out", placeName: "テスト食堂", placeUrl: "" },
     ];
     const items = groupHistory(rows);
     expect(items.map((item) => [item.name, item.count, item.grams, item.itemId])).toEqual([["ご飯", 2, 200, "a"], ["納豆", 1, 50, "b"]]);
+    expect(items[0].placeKind).toBe("home");
     expect(groupHistory(rows, 1)).toHaveLength(1);
   });
 });
