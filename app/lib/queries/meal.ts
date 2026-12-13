@@ -158,12 +158,13 @@ export async function historyItems(today: string, mealType: string, term: string
   await ensureSchema({ seed: false });
   const since = shiftDay(today, -HISTORY_DAYS);
   const pattern = likePattern(term);
-  const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, i.source, i.ingredients, m.eaten_at
+  const rows = (await env.DB.prepare(`SELECT i.id, i.name, i.grams, i.per100, i.source, i.ingredients, m.eaten_at, m.place_kind, m.place_name, m.place_url
       FROM meals m JOIN meal_items i ON i.meal_id = m.id
       WHERE m.status = 'confirmed' AND m.deleted_at IS NULL AND m.day >= ?1 AND m.day <= ?2
         AND (?3 = '' OR m.meal_type = ?3) AND (?4 = '' OR i.name LIKE ?5 ESCAPE '\\')
       ORDER BY m.eaten_at DESC LIMIT ${HISTORY_ROW_LIMIT}`).bind(since, today, mealType, term, pattern).all<MealRow>()).results ?? [];
-  const items = groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at) })));
+  const items = groupHistory(rows.map((row) => ({ id: String(row.id), name: String(row.name), grams: Number(row.grams), per100: readNutrients(row.per100) ?? emptyNutrients(), eatenAt: String(row.eaten_at),
+    placeKind: String(row.place_kind), placeName: String(row.place_name ?? ""), placeUrl: String(row.place_url ?? "") })));
   const pictured = await withPictures(items);
   return withParts ? withIngredientParts(pictured, new Map(rows.map((row) => [String(row.id), row]))) : pictured;
 }

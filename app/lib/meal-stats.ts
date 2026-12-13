@@ -79,9 +79,10 @@ export function outShare(days: DayStat[]): { out: number; total: number; percent
 
 /* ───────── 履歴 ───────── */
 
-export type HistoryRow = { id: string; name: string; grams: number; per100: Nutrients; eatenAt: string };
-/** 過去の品目(同じ名前でまとめたもの)。量と栄養(100gあたり)は、最後に記録したもの。itemId は、その最後の品目 */
+export type HistoryRow = { id: string; name: string; grams: number; per100: Nutrients; eatenAt: string; placeKind: string; placeName: string; placeUrl: string };
+/** 過去の品目(同じ名前でまとめたもの)。量・栄養(100gあたり)・場所は、最後に記録したもの。itemId は、その最後の品目 */
 export type HistoryItem = { itemId: string; name: string; grams: number; per100: Nutrients; count: number; lastAt: string;
+  placeKind: string; placeName: string; placeUrl: string;
   /** 食材に分けたもの(マイメニューに足すとき)。分けられない品目は空。?parts=1 のときだけ付く */
   parts?: MenuItemView[];
   /** 本人が差し替えた代表の画像(/api/meals/item-images/:id) */
@@ -90,13 +91,13 @@ export type HistoryItem = { itemId: string; name: string; grams: number; per100:
   photoId?: string };
 export const HISTORY_LIMIT = 30;
 
-/** 過去の品目(新しい順)を、同じ名前でまとめる。量とカロリーは最後に記録したもの。回数の多い順(同じなら新しい順) */
+/** 過去の品目(新しい順)を、同じ名前でまとめる。量・カロリー・場所は最後に記録したもの。回数の多い順(同じなら新しい順) */
 export function groupHistory(rows: HistoryRow[], limit = HISTORY_LIMIT): HistoryItem[] {
   const map = new Map<string, HistoryItem>();
   for (const row of rows) {
     const found = map.get(row.name);
     if (found) { found.count += 1; continue; }
-    map.set(row.name, { itemId: row.id, name: row.name, grams: row.grams, per100: row.per100, count: 1, lastAt: row.eatenAt });
+    map.set(row.name, { itemId: row.id, name: row.name, grams: row.grams, per100: row.per100, count: 1, lastAt: row.eatenAt, placeKind: row.placeKind, placeName: row.placeName, placeUrl: row.placeUrl });
   }
   return [...map.values()].sort((a, b) => b.count - a.count || b.lastAt.localeCompare(a.lastAt)).slice(0, limit);
 }

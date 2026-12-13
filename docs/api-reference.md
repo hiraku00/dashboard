@@ -44,7 +44,7 @@
 | `POST /api/meals/menus`・`PUT`/`DELETE /api/meals/menus/:id` | マイメニュー（よく食べる食事の定番セット）の作成・入れ替え・削除。詳しくは [meal-my-menu.md](meal-my-menu.md)。 |
 | `POST /api/meals/custom-foods`・`PUT /api/meals/custom-foods/:code` | 成分表に無い食品（ソース・包装食品）を、栄養表示の値（基準量あたり）から作る・直す。 |
 | `GET /api/meals/targets?date=`・`PUT /api/meals/targets` | 1日の目安（目標）。PUTは`{ effectiveFrom, mode: calc/manual, profile, kcal?, pfc, overrides? }`。calcのkcalはサーバーが計算し直す。その日に効く行を読む（無ければ最も早い設定）。[meal-next-design.md](meal-next-design.md) §3。 |
-| `GET /api/meals/history?mealType=&q=`     | 履歴から記録するための候補。過去60日に確定した品目を名前でまとめて最大30件（回数の多い順）。 |
+| `GET /api/meals/history?mealType=&q=`     | 履歴から記録するための候補。過去60日に確定した品目を名前でまとめて最大30件（回数の多い順）。量と場所（`placeKind`・`placeName`・`placeUrl`）は最後に記録したもの。 |
 | `GET /api/meals/stats?from=&to=`          | 推移タブ用。期間（最大92日）の日ごとの合計（食事のある日だけ）・体重・期間に効く目標。`meals.totals`だけを読む。 |
 | `PUT /api/meals/body`・`DELETE /api/meals/body?day=` | その日の体重（と体脂肪率）を記録・削除（1日1件）。 |
 | `GET /api/meals/foods?q=`                 | 成分表の食品を名前で探す（最大20件）。 |
