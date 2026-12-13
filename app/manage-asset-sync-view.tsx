@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetRow } from "@/app/lib/manage-asset-core";
 import { formatDate } from "@/app/lib/manage-asset-format";
 
@@ -17,6 +17,11 @@ const statusLabels: Record<string, string> = { started: "実行中", completed: 
 export function SyncView({ latestRun, today, active }: { latestRun: AssetRow | null; today: string; active: boolean }) {
   const [pending, setPending] = useState<{ requested_at?: string } | null>(null);
   const [status, setStatus] = useState<"idle" | "sending" | "error">("idle");
+  // 依頼が片付いたあとに取り直した最終同期。無ければサーバーが描いた latestRun を使う。
+  const [refreshedRun, setRefreshedRun] = useState<AssetRow | null>(null);
+  // 依頼中だったかどうか。「依頼中 → なし」に変わった回が、再取得の終わった回。
+  const waiting = useRef(false);
+  const run = refreshedRun ?? latestRun;
 
   // タブが隠れている間はポーリングしない -- このビューは常時マウントされるため
   // （manage-asset-app.tsx参照）、`active`で絞らないと他タブ表示中も15秒おきに
@@ -24,12 +29,24 @@ export function SyncView({ latestRun, today, active }: { latestRun: AssetRow | n
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
+    // 失敗したら古い表示のまま（再読み込みすれば最新になる）。
+    const refreshLatest = () =>
+      fetch("/api/manage-asset/sync", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body) => {
+          const latest = (body as { latest?: AssetRow | null } | null)?.latest;
+          if (!cancelled && latest) setRefreshedRun(latest);
+        });
     const check = () =>
       fetch("/api/manage-asset/sync?only=resync", { cache: "no-store" })
         .then((response) => (response.ok ? response.json() : null))
         .then((body) => {
           if (cancelled || !body) return;
-          setPending((body as { pendingResyncRequest?: { requested_at?: string } | null }).pendingResyncRequest ?? null);
+          const next = (body as { pendingResyncRequest?: { requested_at?: string } | null }).pendingResyncRequest ?? null;
+          setPending(next);
+          const finished = waiting.current && !next;
+          waiting.current = Boolean(next);
+          if (finished) return refreshLatest();
         })
         .catch(() => {});
     check();
@@ -51,6 +68,7 @@ export function SyncView({ latestRun, today, active }: { latestRun: AssetRow | n
       if (!response.ok) throw new Error();
       const body = (await response.json()) as { request?: { requested_at?: string } };
       setPending(body.request ?? null);
+      waiting.current = Boolean(body.request);
       setStatus("idle");
     } catch {
       setStatus("error");
@@ -68,26 +86,26 @@ export function SyncView({ latestRun, today, active }: { latestRun: AssetRow | n
       <p className="muted-copy">
         外部APIの取得と同期はMac側アプリだけで行います。取引・送金・出金権限のないAPIキーを使い、認証情報はMacのKeychainだけへ保存されます。このポータルには資産スナップショットだけが送られます。
       </p>
-      <div className="settings-item">
+      <div className="settings-item sync-request">
         <div>
           <strong>今すぐ再取得</strong>
-          <span>Macが起動していれば、次の確認タイミング（1分以内）で全保管場所を再取得します。</span>
+          <span>Macが起動していれば、1分以内に全保管場所の再取得を始めます。完了まで数分かかります。</span>
         </div>
         <button type="button" className="secondary-button" onClick={requestResync} disabled={status === "sending" || Boolean(pending)}>
           {pending ? "依頼中…" : "今すぐ再取得を依頼"}
         </button>
       </div>
       {status === "error" && <p className="muted-copy status-muted">依頼に失敗しました。もう一度お試しください。</p>}
-      {latestRun ? (
+      {run ? (
         <div className="settings-list">
           <div className="settings-item">
-            <div><strong>最終同期</strong><span>{today ? formatDate(latestRun.received_at) : "—"}</span></div>
-            <span className={latestRun.status === "completed" ? "status-good" : "status-muted"}>
-              {statusLabels[String(latestRun.status)] ?? String(latestRun.status ?? "")}
+            <div><strong>最終同期</strong><span>{today ? formatDate(run.received_at) : "—"}</span></div>
+            <span className={run.status === "completed" ? "status-good" : "status-muted"}>
+              {statusLabels[String(run.status)] ?? String(run.status ?? "")}
             </span>
           </div>
           <div className="settings-item">
-            <div><strong>対象 / 成功 / 失敗</strong><span>{String(latestRun.source_count ?? 0)} / {String(latestRun.success_count ?? 0)} / {String(latestRun.error_count ?? 0)}</span></div>
+            <div><strong>対象 / 成功 / 失敗</strong><span>{String(run.source_count ?? 0)} / {String(run.success_count ?? 0)} / {String(run.error_count ?? 0)}</span></div>
           </div>
         </div>
       ) : (

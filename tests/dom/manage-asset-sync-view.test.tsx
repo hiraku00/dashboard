@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { SyncView } from "@/app/manage-asset-sync-view";
 import type { AssetRow } from "@/app/lib/manage-asset-core";
@@ -23,4 +23,20 @@ test.each([
   render(<SyncView latestRun={run(status)} today="2026-11-17" active={false} />);
   expect(screen.getByText(label)).toBeTruthy();
   expect(screen.queryByText(status)).toBeNull();
+});
+
+test("the last sync is reloaded once the resync request is fulfilled", async () => {
+  vi.useFakeTimers();
+  let pending: { requested_at: string } | null = { requested_at: "2026-11-17T00:00:00Z" };
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(Response.json(url.includes("only=resync") ? { pendingResyncRequest: pending } : { latest: run("completed") })),
+  );
+  render(<SyncView latestRun={run("failed")} today="2026-11-17" active />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText("失敗")).toBeTruthy();
+
+  pending = null;
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(screen.getByText("完了")).toBeTruthy();
+  vi.useRealTimers();
 });
