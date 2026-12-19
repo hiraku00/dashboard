@@ -125,15 +125,15 @@ export async function ingestMorningPages(rawPages: unknown[]): Promise<MorningIn
     // 飲酒が送られなかったページでも、その日だけ先に送られていた飲酒(または既存の値)は保つ
     const keptDrinking = page.drinking ?? (alone.has(page.date) ? { status: alone.get(page.date)!.status, note: alone.get(page.date)!.note } : null);
     batch.statements.push(env.DB.prepare(`INSERT INTO morning_pages (page_date,started_at,ended_at,minutes,place,chars,outfit_top,outfit_top_brand,outfit_middle,outfit_middle_brand,outfit_bottom,outfit_bottom_brand,
-        yesterday,plan,notes,extracted,drinking_status,drinking_note,content_hash,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        yesterday,plan,notes,extracted,drinking_status,drinking_note,content_hash,created_at,updated_at,outfit_only)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(page_date) DO UPDATE SET started_at=excluded.started_at,ended_at=excluded.ended_at,minutes=excluded.minutes,place=excluded.place,chars=excluded.chars,
         outfit_top=excluded.outfit_top,outfit_top_brand=excluded.outfit_top_brand,outfit_middle=excluded.outfit_middle,
         outfit_middle_brand=excluded.outfit_middle_brand,outfit_bottom=excluded.outfit_bottom,outfit_bottom_brand=excluded.outfit_bottom_brand,
-        yesterday=excluded.yesterday,plan=excluded.plan,notes=excluded.notes,extracted=excluded.extracted,drinking_status=COALESCE(excluded.drinking_status,morning_pages.drinking_status),drinking_note=CASE WHEN excluded.drinking_status IS NULL THEN morning_pages.drinking_note ELSE excluded.drinking_note END,content_hash=excluded.content_hash,updated_at=excluded.updated_at`)
+        yesterday=excluded.yesterday,plan=excluded.plan,notes=excluded.notes,extracted=excluded.extracted,drinking_status=COALESCE(excluded.drinking_status,morning_pages.drinking_status),drinking_note=CASE WHEN excluded.drinking_status IS NULL THEN morning_pages.drinking_note ELSE excluded.drinking_note END,content_hash=excluded.content_hash,updated_at=excluded.updated_at,outfit_only=excluded.outfit_only`)
       .bind(page.date, page.startedAt, page.endedAt, page.minutes, page.place, page.chars, page.outfit.top.item, page.outfit.top.brand, page.outfit.middle.item, page.outfit.middle.brand,
         page.outfit.bottom.item, page.outfit.bottom.brand, JSON.stringify(page.yesterday), JSON.stringify(page.plan), JSON.stringify(page.notes),
-        page.extracted ? 1 : 0, keptDrinking?.status ?? null, keptDrinking?.note ?? "", hash, now, now));
+        page.extracted ? 1 : 0, keptDrinking?.status ?? null, keptDrinking?.note ?? "", hash, now, now, page.outfitOnly ? 1 : 0));
     // 習慣は、そのページの分を消して入れ直す(キーが減った送り直しでも古い行が残らない)
     batch.statements.push(env.DB.prepare("DELETE FROM morning_page_habits WHERE page_date = ?").bind(page.date));
     if (page.habits.length) {

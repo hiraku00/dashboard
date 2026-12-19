@@ -34,7 +34,7 @@ function stringList(raw: unknown): string[] {
 const NOTES_PART = "substr(reflection, instr(reflection, '### 気にな'))";
 const HAS_NOTES = "instr(reflection, '### 気にな') > 0";
 /** 開く月(指定が無ければ、データのある最新の月) */
-const OPEN_MONTH = "COALESCE(?1, (SELECT MAX(substr(page_date,1,7)) FROM morning_pages))";
+const OPEN_MONTH = "COALESCE(?1, (SELECT MAX(substr(page_date,1,7)) FROM morning_pages WHERE outfit_only = 0))";
 
 /** 服装の段ごとの (段, 品名, ブランド, 日付)。SCOPE は期間の条件 */
 const outfitLayers = (scope: string) => (["top", "middle", "bottom"] as const)
@@ -44,14 +44,14 @@ const outfitLayers = (scope: string) => (["top", "middle", "bottom"] as const)
 /** 期間の条件(?1 は月次の月・年次の年。null なら最新) */
 function periodScope(range: MorningRange): string {
   if (range === "month") return `substr(page_date,1,7) = ${OPEN_MONTH}`;
-  if (range === "year") return "substr(page_date,1,4) = COALESCE(?1, (SELECT MAX(substr(page_date,1,4)) FROM morning_pages))";
+  if (range === "year") return "substr(page_date,1,4) = COALESCE(?1, (SELECT MAX(substr(page_date,1,4)) FROM morning_pages WHERE outfit_only = 0))";
   return "(?1 IS NULL OR 1)";
 }
 
 /** 習慣の行を読む範囲: 期間の始めの直前のページ〜期間の終わりの次のページ(?1 は期間の月・年。全期間は全部) */
 function habitRangeSql(range: MorningRange): string {
   if (range === "all") return "SELECT page_date, habit, total, streak FROM morning_page_habits ORDER BY page_date";
-  const start = range === "month" ? `${OPEN_MONTH} || '-01'` : "COALESCE(?1, (SELECT MAX(substr(page_date,1,4)) FROM morning_pages)) || '-01-01'";
+  const start = range === "month" ? `${OPEN_MONTH} || '-01'` : "COALESCE(?1, (SELECT MAX(substr(page_date,1,4)) FROM morning_pages WHERE outfit_only = 0)) || '-01-01'";
   const end = `date(${start}, '${range === "month" ? "+1 month" : "+1 year"}')`;
   return `SELECT page_date, habit, total, streak FROM morning_page_habits
     WHERE page_date >= COALESCE((SELECT MAX(page_date) FROM morning_page_habits WHERE page_date < ${start}), ${start})
@@ -86,10 +86,10 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
   const statements = [
     // 年次・全期間の平均を、月の平均の平均でなく正しく出せるよう、合計と件数で読む
     db.prepare(`SELECT substr(page_date,1,7) AS month, COUNT(*) AS pages, SUM(minutes) AS sum_minutes, COUNT(minutes) AS n_minutes,
-      SUM(chars) AS sum_chars, COUNT(chars) AS n_chars FROM morning_pages GROUP BY month ORDER BY month`),
-    db.prepare("SELECT substr(page_date,1,7) AS month, place, COUNT(*) AS pages FROM morning_pages GROUP BY month, place"),
+      SUM(chars) AS sum_chars, COUNT(chars) AS n_chars FROM morning_pages WHERE outfit_only = 0 GROUP BY month ORDER BY month`),
+    db.prepare("SELECT substr(page_date,1,7) AS month, place, COUNT(*) AS pages FROM morning_pages WHERE outfit_only = 0 GROUP BY month, place"),
     db.prepare(`SELECT MIN(page_date) AS first, MAX(page_date) AS last,
-      (SELECT MIN(page_date) FROM ${OUTFIT_SOURCE} WHERE outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AS first_outfit FROM morning_pages`),
+      (SELECT MIN(page_date) FROM ${OUTFIT_SOURCE} WHERE outfit_top <> '' OR outfit_middle <> '' OR outfit_bottom <> '') AS first_outfit FROM morning_pages WHERE outfit_only = 0`),
     // 服装: 期間の段・品名ごとの着た日数(ブランドは大文字・小文字を揃えて数える)と、ブランドごとの着た日数。
     // ブランドの表示は、いちばん新しく着た日の書き方(SQLite は MAX() と並べた素の列を、MAX の行から取る)
     db.prepare(`SELECT layer, item, brand, COUNT(*) AS days, MAX(page_date) AS last FROM (${layers})
@@ -108,7 +108,7 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
   ];
   if (withMonth) {
     statements.push(db.prepare(`SELECT page_date, started_at, ended_at, minutes, place, chars, ${OUTFIT_COLUMNS},
-      EXISTS (SELECT 1 FROM morning_outfit_manual m WHERE m.page_date = morning_pages.page_date) AS outfit_manual, yesterday, plan, notes, extracted FROM morning_pages
+      EXISTS (SELECT 1 FROM morning_outfit_manual m WHERE m.page_date = morning_pages.page_date) AS outfit_manual, yesterday, plan, notes, extracted, outfit_only FROM morning_pages
       WHERE substr(page_date,1,7) = ${OPEN_MONTH} ORDER BY page_date`).bind(requestedMonth));
     // 日報 D の予定はページ D、活動と気がかりはページ D+1 に付けるので、月の前日の日報から読む
     statements.push(db.prepare(`SELECT report_date, reflection FROM daily_reports
@@ -147,6 +147,7 @@ export async function morningPageView(period: { range: MorningRange; anchor: str
     plan: stringList(row.plan),
     notes: stringList(row.notes),
     extracted: Number(row.extracted) === 1,
+    outfitOnly: Number(row.outfit_only) === 1,
   }));
   const span = spanRows.results?.[0];
 
