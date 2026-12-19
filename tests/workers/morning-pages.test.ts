@@ -113,6 +113,29 @@ describe("POST /api/morning-pages", () => {
     expect((await morningPageView({ range: "all", anchor: null }, "")).habits.length).toBeGreaterThan(0);
   });
 
+  test("an outfit-only day shows in the outfit tab only: not in pages, places, the calendar or the portal count", async () => {
+    const outfit = { top: { item: "白シャツ", brand: "MB" }, middle: { item: "", brand: "" }, bottom: { item: "カーゴショーツ", brand: "UNIQLO" } };
+    const only = (date: string) => ({ date, outfitOnly: true, outfit, startedAt: "08:00", place: "自宅", chars: 6, habits: [{ key: "morning_page", total: 9, streak: null }] });
+    expect((await ingest({ pages: [page("2022-03-01"), only("2022-03-02")] })).body).toMatchObject({ created: 2, errors: 0 });
+    expect((await ingest({ pages: [only("2022-03-02")] })).body).toMatchObject({ skipped: 1 });
+    expect(await env.DB.prepare("SELECT started_at, place, chars, outfit_only FROM morning_pages WHERE page_date = ?").bind("2022-03-02").first()).toEqual({ started_at: null, place: "", chars: null, outfit_only: 1 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM morning_page_habits WHERE page_date = ?").bind("2022-03-02").first()).toEqual({ n: 0 });
+
+    const view = await morningPageView({ range: "month", anchor: "2022-03" }, "");
+    expect(view.months.find((m) => m.month === "2022-03")?.pages).toBe(1);
+    expect(view.monthPlaces.filter((m) => m.month === "2022-03")).toEqual([{ month: "2022-03", place: "自宅", pages: 1 }]);
+    expect(view.outfitDays).toBe(1);
+    expect(view.rows.find((r) => r.date === "2022-03-02")).toMatchObject({ outfitOnly: true, outfit });
+    const model = buildMorningModel(view, { range: "month", anchor: "2022-03" }, TODAY);
+    expect(model.figures.pages).toBe(1);
+    expect(model.calendar.days.find((d) => d.date === "2022-03-02")?.written).toBe(false);
+    expect(model.calendar.days.find((d) => d.date === "2022-03-01")?.written).toBe(true);
+
+    // 普通のページが後から送られると、印は外れる
+    expect((await ingest({ pages: [page("2022-03-02")] })).body).toMatchObject({ updated: 1 });
+    expect(await env.DB.prepare("SELECT outfit_only FROM morning_pages WHERE page_date = ?").bind("2022-03-02").first()).toEqual({ outfit_only: 0 });
+  });
+
   test("a day without a page keeps only its drinking, and does not count as a written page", async () => {
     const drink = (date: string, status: string, note = "") => ({ date, pageWritten: false, drinking: { status, note } });
     const saved = await ingest({ pages: [page("2021-08-10"), drink("2021-08-11", "yes", "明け方まで飲んだ"), page("2021-08-12"), drink("2021-08-13", "no")] });

@@ -478,8 +478,9 @@ function SearchResults({ model }: { model: MorningPageModel }) {
 /** 月次: その月のページを新しい日から。種類で絞れる(カレンダーで日を押すと key が変わり、絞り込みを「すべて」に戻す) */
 function MonthDays({ model, focus, active, onEditOutfit }: { onEditOutfit: (date: string) => void; model: MorningPageModel; focus: string | null; active: boolean }) {
   const [kind, setKind] = useState<Kind | "all">("all");
-  const days = useMemo(() => [...model.days].reverse(), [model.days]);
-  const counts = Object.fromEntries(KINDS.map((key) => [key, model.days.reduce((sum, day) => sum + day[key].length, 0)])) as Record<Kind, number>;
+  const pageDays = useMemo(() => model.days.filter((day) => !day.outfitOnly), [model.days]);
+  const days = useMemo(() => [...pageDays].reverse(), [pageDays]);
+  const counts = Object.fromEntries(KINDS.map((key) => [key, pageDays.reduce((sum, day) => sum + day[key].length, 0)])) as Record<Kind, number>;
   const shown = kind === "all" ? days : days.filter((day) => day[kind].length > 0);
 
   // カレンダーで押した日・URLの #d-YYYY-MM-DD で来た日へ送る(押した日は色を付け、URLで来た日は :target で色が付く)
@@ -655,7 +656,7 @@ function OutfitTab({ model, onOpenDay, onEditOutfit }: { model: MorningPageModel
   return (
     <div className="dr-stack">
       {model.range === "month" ? (
-        <Panel title="日ごとの服装" sub={`${days.length}日分。新しい日から。日付を押すと、その日の内容へ`}>
+        <Panel title="日ごとの服装" sub={`${days.length}日分。新しい日から。日付を押すと、その日の内容へ(服装のみの日は押せません)`}>
           <div className="dr-table-scroll">
             <table className="asset-table mp-outfit-table">
               <thead><tr><th scope="col">日付</th>{OUTFIT_LAYERS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}<th scope="col">編集</th></tr></thead>
@@ -663,7 +664,8 @@ function OutfitTab({ model, onOpenDay, onEditOutfit }: { model: MorningPageModel
                 {days.map((day) => (
                   <tr key={day.date}>
                     <th scope="row">
-                      {/* 同じページへの移動ではタブ(useState)が変わらないので、ふつうのクリックは概要のカレンダーと同じくその場でタブを切り替える。新しいタブで開くときは href のまま */}
+                      {/* 同じページへの移動ではタブ(useState)が変わらないので、ふつうのクリックは概要のカレンダーと同じくその場でタブを切り替える。新しいタブで開くときは href のまま。服装だけの日は内容に無いのでリンクにしない */}
+                      {day.outfitOnly ? <>{shortDate(day.date, day.weekday)}<small>(服装のみ)</small></> : (
                       <a
                         href={morningHref("month", day.date.slice(0, 7), "content", dayId(day.date))}
                         onClick={(event) => {
@@ -674,6 +676,7 @@ function OutfitTab({ model, onOpenDay, onEditOutfit }: { model: MorningPageModel
                       >
                         {shortDate(day.date, day.weekday)}
                       </a>
+                      )}
                     </th>
                     {OUTFIT_LAYERS.map(({ key }) => <td key={key}><Garment layer={(day.outfit ?? emptyOutfit())[key]} /></td>)}
                     <td><OutfitEditButton day={day} onClick={onEditOutfit} /></td>

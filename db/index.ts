@@ -100,7 +100,7 @@ export const TV_PROGRAM_AIRED_AT_BACKFILL = `UPDATE items SET aired_at = added_o
 
 /** Bump whenever the DDL below changes, so existing databases re-run it once.
  *  A database whose schema_meta row already matches skips the whole batch. */
-const SCHEMA_VERSION = 40;
+const SCHEMA_VERSION = 41;
 
 /** Reads the recorded schema version. A database that predates schema_meta (or
  *  a brand new one) has no table, and the query fails rather than returning a
@@ -419,6 +419,8 @@ export async function ensureSchema({ seed = true }: { seed?: boolean } = {}) {
   )`).run();
   await env.DB.prepare("ALTER TABLE morning_pages ADD COLUMN drinking_status TEXT").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE morning_pages ADD COLUMN drinking_note TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+  // Schema version 41: 服装だけを書いた日の印(migrations/0044_morning_outfit_only.sql)。1なら服装タブだけに出す。
+  await env.DB.prepare("ALTER TABLE morning_pages ADD COLUMN outfit_only INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
   // Schema version 26: モーニングページを書かなかった日の飲酒(migrations/0027_morning_drinking_days.sql)。
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS morning_drinking_days (
     page_date TEXT PRIMARY KEY, status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL

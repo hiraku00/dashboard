@@ -38,6 +38,8 @@ export type MorningPageInput = {
   notes: string[];
   /** 昨日のこと・今日の予定・気になったことを Claude で取り出した(false なら、ヘッダーだけ) */
   extracted: boolean;
+  /** 服装だけを書いた日(時間・場所・本文は空)。書いた日の数・カレンダー・習慣には入れず、服装タブだけに出す */
+  outfitOnly: boolean;
   /** 習慣ごとの累計(キー順に並べ直し、同じキーは1つ)。無いページは空配列 */
   habits: HabitInput[];
   /** このページの日付の日の飲酒(自動の判定)。判定できない・送られなかったページは null。manual: true で送られたものはここに入れない */
@@ -166,6 +168,18 @@ export function normalizeMorningPage(raw: unknown): Normalized {
     return { ok: true, drinkingOnly: { date, drinking: { status: only.status, note: only.note }, manual: only.manual } };
   }
 
+  // 服装だけを書いた日: 服装(と飲酒)だけを受け、時間・場所・文字数・習慣・取り出しは読まない(枠のテンプレートの値を入れないため)
+  if (input.outfitOnly !== undefined && typeof input.outfitOnly !== "boolean") return fail("outfitOnlyは真偽値で指定してください。");
+  if (input.outfitOnly === true) {
+    const only = outfitValue(input.outfit);
+    if (!only || !hasOutfit(only)) return fail(`outfitOnlyの日は、outfit({top, middle, bottom}、各段は{item, brand}。それぞれ${MAX_OUTFIT_CHARS}文字まで)に1段以上が必要です。`);
+    const drinkingOfOnly = drinkingValue(input.drinking);
+    if (drinkingOfOnly === undefined) return fail(`drinkingは{status: "yes"か"no", note}で指定してください。noteは${MAX_DRINKING_NOTE_CHARS}文字までです。`);
+    const [autoOnly, manualOnly] = drinkingOfOnly?.manual ? [null, drinkingOfOnly] : [drinkingOfOnly, null];
+    const plainOnly = (value: (DrinkingInput & { manual: boolean }) | null): DrinkingInput | null => (value ? { status: value.status, note: value.note } : null);
+    return { ok: true, page: { date, startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: only, yesterday: [], plan: [], notes: [], extracted: false, outfitOnly: true, habits: [], drinking: plainOnly(autoOnly), manualDrinking: plainOnly(manualOnly) } };
+  }
+
   const startedAt = clock(input.startedAt);
   const endedAt = clock(input.endedAt);
   if (startedAt === undefined || endedAt === undefined) return fail("startedAt・endedAtはHH:MMで指定してください。");
@@ -193,7 +207,7 @@ export function normalizeMorningPage(raw: unknown): Normalized {
   // manual: true の飲酒は、自動の値には入れず、手動の値として別に持つ(手動の値を自動の送り直しで消さず、自動の値も汚さない)
   const [auto, manual] = drinking?.manual ? [null, drinking] : [drinking, null];
   const plain = (value: (DrinkingInput & { manual: boolean }) | null): DrinkingInput | null => (value ? { status: value.status, note: value.note } : null);
-  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true, habits, drinking: plain(auto), manualDrinking: plain(manual) } };
+  return { ok: true, page: { date, startedAt, endedAt, minutes, place, chars, outfit, yesterday, plan, notes, extracted: input.extracted === true, outfitOnly: false, habits, drinking: plain(auto), manualDrinking: plain(manual) } };
 }
 
 /** 同じ内容かの判定に使う、キーの並びを固定した JSON(日付は主キーなので含めない)。
@@ -204,5 +218,7 @@ export function canonicalContent(page: MorningPageInput): string {
   // 習慣・飲酒も、あるページだけ足す(服装と同じ。無いページのハッシュは変えない)
   if (page.habits.length) content.push(page.habits.map((habit) => [habit.key, habit.total, habit.streak]));
   if (page.drinking) content.push([page.drinking.status, page.drinking.note]);
+  // 服装だけの日の印も、立つ日だけ足す(普通のページのハッシュは変えない)
+  if (page.outfitOnly) content.push("outfitOnly");
   return JSON.stringify(content);
 }

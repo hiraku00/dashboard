@@ -16,7 +16,7 @@ describe("normalizeMorningPage", () => {
 
   test("a header-only page may leave everything else out", () => {
     const result = normalizeMorningPage({ date: "2026-02-03" });
-    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false, habits: [], drinking: null, manualDrinking: null } });
+    expect(result).toEqual({ ok: true, page: { date: "2026-02-03", startedAt: null, endedAt: null, minutes: null, place: "", chars: null, outfit: { top: { item: "", brand: "" }, middle: { item: "", brand: "" }, bottom: { item: "", brand: "" } }, yesterday: [], plan: [], notes: [], extracted: false, outfitOnly: false, habits: [], drinking: null, manualDrinking: null } });
   });
 
   test("reads the outfit as item and brand per layer, leaving what is missing empty", () => {
@@ -150,5 +150,24 @@ describe("normalizeManualDrinking(画面の編集 API の本文)", () => {
     for (const body of [null, undefined, "yes", [], {}, { note: "x" }, { status: "maybe" }, { status: null }, { status: "yes", note: 5 }]) {
       expect(normalizeManualDrinking(body).ok).toBe(false);
     }
+  });
+});
+
+describe("outfitOnly (服装だけの日)", () => {
+  const outfit = { top: { item: "白シャツ", brand: "MB" }, bottom: { item: "カーゴショーツ", brand: "UNIQLO" } };
+  test("keeps only the outfit: the template's times, place, chars and habits are dropped", () => {
+    const result = normalizeMorningPage({ date: "2026-12-17", outfitOnly: true, outfit, startedAt: "08:00", place: "自宅", chars: 6, habits: [{ key: "morning_page", total: 1540, streak: null }], notes: ["x"], extracted: true });
+    expect(result.ok).toBe(true);
+    expect(result.page).toMatchObject({ outfitOnly: true, startedAt: null, endedAt: null, minutes: null, place: "", chars: null, habits: [], notes: [], extracted: false });
+    expect(result.page.outfit).toEqual({ top: { item: "白シャツ", brand: "MB" }, middle: { item: "", brand: "" }, bottom: { item: "カーゴショーツ", brand: "UNIQLO" } });
+  });
+  test("needs a layer of outfit, and a boolean flag", () => {
+    expect(normalizeMorningPage({ date: "2026-12-17", outfitOnly: true }).ok).toBe(false);
+    expect(normalizeMorningPage({ date: "2026-12-17", outfitOnly: true, outfit: { top: { item: "", brand: "" } } }).ok).toBe(false);
+    expect(normalizeMorningPage({ date: "2026-12-17", outfitOnly: "yes", outfit }).ok).toBe(false);
+  });
+  test("changes the content hash only when set", () => {
+    const only = normalizeMorningPage({ date: "2026-12-17", outfitOnly: true, outfit }).page;
+    expect(canonicalContent(only)).not.toBe(canonicalContent({ ...only, outfitOnly: false }));
   });
 });

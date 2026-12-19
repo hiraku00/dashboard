@@ -37,6 +37,8 @@ export type MorningPageRow = {
   plan: string[];
   notes: string[];
   extracted: boolean;
+  /** 服装だけを書いた日。内容・カレンダー・最長には出さず、服装タブだけに出す */
+  outfitOnly?: boolean;
 };
 
 /** 月ごとの集計。平均は合計÷件数で出す(所要時間・文字数の無いページは数えない) */
@@ -212,7 +214,7 @@ export function buildMorningModel(view: MorningPageView, period: { range: Mornin
     : range === "year" && anchor
       ? [`${anchor}-01-01`, `${anchor}-12-31`]
       : [view.firstDate ?? today, view.lastDate && view.lastDate > today ? view.lastDate : today];
-  const longest = rows.reduce<{ date: string; minutes: number } | null>((best, row) => (row.minutes !== null && (!best || row.minutes > best.minutes) ? { date: row.date, minutes: row.minutes } : best), null);
+  const longest = rows.filter((row) => !row.outfitOnly).reduce<{ date: string; minutes: number } | null>((best, row) => (row.minutes !== null && (!best || row.minutes > best.minutes) ? { date: row.date, minutes: row.minutes } : best), null);
   const figures = {
     pages: sum((entry) => entry.pages),
     days: anchor || range === "all" ? coveredDays(from, to, view.firstDate, today) : 0,
@@ -236,7 +238,7 @@ export function buildMorningModel(view: MorningPageView, period: { range: Mornin
   const habitStats = buildHabitStats(view.habits, view.drinking, { from, to, today, firstDate: view.firstDate });
   const calendar: MorningPageModel["calendar"] = { lead: 0, days: [] };
   if (range === "month" && anchor) {
-    const byDate = new Map(rows.map((row) => [row.date, row]));
+    const byDate = new Map(rows.filter((row) => !row.outfitOnly).map((row) => [row.date, row]));
     calendar.lead = weekdayIndex(`${anchor}-01`);
     for (let day = 1; day <= daysIn(anchor); day += 1) {
       const date = `${anchor}-${String(day).padStart(2, "0")}`;
