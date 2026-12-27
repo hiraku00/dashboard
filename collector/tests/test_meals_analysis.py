@@ -172,7 +172,7 @@ def photo(tmp_path):
 
 class TestPrompt:
     def build(self, **meal):
-        return build_prompt({**MEAL, "eatenAtLocal": "2026-12-01 12:10", **meal}, ["photo-1.jpg"], "foods-index.tsv",
+        return build_prompt({**MEAL, "eatenAtLocal": "2026-12-01 12:10(バンコク時間)", **meal}, ["photo-1.jpg"], "foods-index.tsv",
                             {"dishes": "dishes.tsv", "portion_guide": "portion-guide.md", "history": "history.tsv"})
 
     def test_the_memo_is_passed_as_the_top_priority_fact(self):

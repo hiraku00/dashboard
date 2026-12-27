@@ -2,7 +2,7 @@ import { PortalHeader } from "../portal-nav";
 import { MealsApp } from "../meals-app";
 import { isMealDay } from "@/app/lib/meal-input";
 import { mealsModel } from "@/app/lib/queries/meal";
-import { todoDate } from "@/app/lib/todo-date";
+import { mealToday } from "@/app/lib/meal-time";
 import type { MealsModel } from "@/app/lib/meal-model";
 
 type Params = { date?: string | string[]; tab?: string | string[] };
@@ -12,7 +12,7 @@ const first = (value: string | string[] | undefined) => (Array.isArray(value) ? 
 // 開いたときは、記録タブ・今日。日を替えるのはリンク(?date=)で、サーバーが読み直す。
 export default async function MealsPage({ searchParams }: { searchParams?: Promise<Params> }) {
   const params = (await searchParams) ?? {};
-  const today = todoDate();
+  const today = mealToday();
   const requested = first(params.date);
   const day = isMealDay(requested) ? requested : today;
   const requestedTab = first(params.tab);

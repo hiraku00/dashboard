@@ -164,25 +164,6 @@ export function dayTotals(meals: Pick<MealView, "status" | "totals">[]): Nutrien
   return sumNutrients(meals.filter(countsInTotals).map((meal) => meal.totals));
 }
 
-/** 日付(YYYY-MM-DD)を日数ずらす(カレンダー上の計算なので、タイムゾーンは関係しない) */
-export function timeLabel(eatenAt: string): string {
-  return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(eatenAt));
-}
-
-const BANGKOK_PARTS = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-/** 時刻を Asia/Bangkok の "YYYY-MM-DDTHH:mm" にする(フォームの「食べた時刻」。送るときに +07:00 を付ける) */
-export function bangkokLocal(date: Date): string {
-  const parts = BANGKOK_PARTS.formatToParts(date);
-  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
-  return `${value("year")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}`;
-}
-
-/** "YYYY-MM-DDTHH:mm"(Asia/Bangkok)をタイムゾーン付きの ISO にする */
-export function bangkokLocalToIso(local: string): string {
-  return `${local.length === 16 ? `${local}:00` : local}+07:00`;
-}
-
 /** 食事の種類で絞った合計(解析前の食事は数えない) */
 export function totalsByType(meals: Pick<MealView, "status" | "totals" | "mealType">[], mealType: MealType | "all"): Nutrients {
   return sumNutrients(meals.filter((meal) => countsInTotals(meal) && (mealType === "all" || meal.mealType === mealType)).map((meal) => meal.totals));

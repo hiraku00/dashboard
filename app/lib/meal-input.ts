@@ -2,7 +2,7 @@
  *  ブラウザの POST /api/meals と PUT /api/meals/:id、Mac の POST /api/meals/:id/analysis が、どれもここを通る。 */
 
 import { emptyNutrients, readNutrients, type Nutrients } from "./meal-nutrients.ts";
-import { todoDate } from "./todo-date.ts";
+import { mealDay } from "./meal-time.ts";
 
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type MealType = (typeof MEAL_TYPES)[number];
@@ -22,12 +22,7 @@ export const MAX_ITEMS = 30;
 const MAX_GRAMS = 5000;
 const MAX_RAW_CHARS = 20_000;
 
-/** 食事の「日」(1日の境目は他の画面と同じ Asia/Bangkok) */
-export function mealDay(eatenAt: string): string {
-  return todoDate(new Date(eatenAt));
-}
-
-/** 時刻(Asia/Bangkok の時)から、朝・昼・夜・間食の既定を決める */
+/** 時刻(滞在先の時。meal-time.ts)から、朝・昼・夜・間食の既定を決める */
 export function defaultMealType(hour: number): MealType {
   if (hour >= 5 && hour < 10) return "breakfast";
   if (hour >= 10 && hour < 15) return "lunch";

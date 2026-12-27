@@ -3,11 +3,11 @@ import { MAX_PHOTOS, MAX_PHOTO_BYTES, isMealDay, normalizeMealFields, normalizeM
 import { createMeal, mealByClientRequest, menuMealItems, pickedMealItems, type SentMeal } from "@/app/lib/meal-store";
 import { mealsModel } from "@/app/lib/queries/meal";
 import { route } from "@/app/lib/route";
-import { todoDate } from "@/app/lib/todo-date";
+import { mealToday } from "@/app/lib/meal-time";
 
 /** GET /api/meals?date=YYYY-MM-DD: その日の食事と、確認が要る食事(画面の /meals と同じ読み取り)。 */
 export const GET = route(async (request: Request) => {
-  const today = todoDate();
+  const today = mealToday();
   const date = new URL(request.url).searchParams.get("date") ?? today;
   if (!isMealDay(date)) return Response.json({ error: "dateはYYYY-MM-DDの実在する日で指定してください。" }, { status: 400 });
   return Response.json(await mealsModel(date, today));

@@ -12,6 +12,7 @@ import { ROOM } from "@/app/lib/openchat-query";
 import { assetTotals, type PortalSummary } from "@/app/lib/portal-summary";
 import { LATEST_SNAPSHOT_JOIN } from "@/app/lib/manage-asset-latest-snapshot";
 import { weekDates } from "@/app/lib/daily-report-summary";
+import { mealToday } from "@/app/lib/meal-time";
 import { todoDate } from "@/app/lib/todo-date";
 
 export type { PortalSummary };
@@ -55,7 +56,7 @@ export async function portalSummary(assetDb: D1Database = env.DB): Promise<Porta
     env.DB.prepare(`SELECT COUNT(*) AS count,
         COALESCE(SUM(CASE WHEN status IN ('ready','confirmed') THEN json_extract(totals,'$.kcal') END),0) AS kcal,
         COALESCE(SUM(CASE WHEN status <> 'confirmed' THEN 1 ELSE 0 END),0) AS unconfirmed
-      FROM meals WHERE day = ? AND deleted_at IS NULL`).bind(todoDate()),
+      FROM meals WHERE day = ? AND deleted_at IS NULL`).bind(mealToday()),
     env.DB.prepare("SELECT COUNT(*) AS count, MAX(page_date) AS latest_date FROM morning_pages WHERE outfit_only = 0"),
     // 筋トレ: /workouts と同じく、記録中(is_active=1)と削除済みは数えない
     env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN day BETWEEN ? AND ? THEN 1 ELSE 0 END),0) AS week_count, MAX(day) AS latest_date

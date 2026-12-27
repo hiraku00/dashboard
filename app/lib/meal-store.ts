@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { putPortalObject } from "./r2-storage.ts";
 import { EMPTY_DETAIL, MAX_PHOTOS, mergeAnswers, normalizeAnswers, type AnalysisNotes, type QuestionAnswer, type CustomFoodInput, type FoodInput, type MealFields, type MealItemInput, type MenuInput, type MenuItemInput, type PickedInput } from "./meal-input.ts";
 import { EXTRA_NUTRIENT_KEYS, NUTRIENT_KEYS, readNutrients, scaleNutrients, sumNutrients, type Nutrients } from "./meal-nutrients.ts";
+import { mealPromptTime } from "./meal-time.ts";
 
 /** 解析中のまま、これより長く戻ってこない食事は、Mac が落ちたとみなして解析待ちに戻す */
 const STALE_CLAIM_MS = 30 * 60_000;
@@ -77,6 +78,8 @@ const BUMP_FOOD_REVISION = "INSERT INTO meal_food_revision (id, revision) VALUES
 export type PendingMeal = {
   id: string;
   eatenAt: string;
+  /** プロンプトに書く、滞在先の時刻(時間帯の名前つき) */
+  eatenAtLocal: string;
   mealType: string;
   placeKind: string;
   placeName: string;
@@ -109,7 +112,7 @@ export async function claimPendingMeals(limit: number): Promise<PendingMeal[]> {
           ORDER BY m.eaten_at DESC, i.position LIMIT 8`).bind(placeName, row.id).all<{ name: string; grams: number }>()).results ?? []
       : [];
     claimed.push({
-      id: String(row.id), eatenAt: String(row.eaten_at), mealType: String(row.meal_type), placeKind: String(row.place_kind),
+      id: String(row.id), eatenAt: String(row.eaten_at), eatenAtLocal: mealPromptTime(String(row.eaten_at)), mealType: String(row.meal_type), placeKind: String(row.place_kind),
       placeName, note: String(row.note ?? ""), answers: normalizeAnswers(parseAnswers(row.analysis_answers)) ?? [], photos: photos.map((photo) => ({ id: photo.id })),
       pastItems: past.map((item) => ({ name: item.name, grams: Number(item.grams) })),
     });
