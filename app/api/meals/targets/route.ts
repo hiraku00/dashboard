@@ -4,12 +4,12 @@ import { NUTRIENT_KEYS } from "@/app/lib/meal-nutrients";
 import { dailyTargets, estimatedEnergy, targetInputError, targetRowFrom, type TargetMode } from "@/app/lib/meal-targets";
 import { saveTarget } from "@/app/lib/meal-store";
 import { route } from "@/app/lib/route";
-import { todoDate } from "@/app/lib/todo-date";
+import { mealToday } from "@/app/lib/meal-time";
 import { env } from "cloudflare:workers";
 
 /** GET /api/meals/targets?date=: その日に効く目標の行と、計算後の栄養素ごとの目安(設定していなければ row は null で、既定の値)。 */
 export const GET = route(async (request: Request) => {
-  const date = new URL(request.url).searchParams.get("date") ?? todoDate();
+  const date = new URL(request.url).searchParams.get("date") ?? mealToday();
   if (!isMealDay(date)) return Response.json({ error: "dateはYYYY-MM-DDの実在する日で指定してください。" }, { status: 400 });
   await ensureSchema({ seed: false });
   const found = await env.DB.prepare(`SELECT effective_from, mode, profile, kcal, pfc, overrides FROM meal_targets

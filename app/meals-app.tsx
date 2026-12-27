@@ -7,7 +7,8 @@ import { PortalHeader } from "./portal-nav";
 import { pickTakenAt, readExif, type TakenAtSource } from "./lib/exif";
 import { resizeToJpeg } from "./lib/image-resize";
 import { EMPTY_DETAIL, ITEM_SOURCE_LABEL, MAX_PHOTOS, MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType, type PlaceKind, type QuestionAnswer } from "./lib/meal-input";
-import { STATUS_LABEL, bangkokLocal, bangkokLocalToIso, countsInTotals, extraCoverage, itemNutrients, itemTotals, timeLabel, totalsByType, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
+import { STATUS_LABEL, countsInTotals, extraCoverage, itemNutrients, itemTotals, totalsByType, type MealItemView, type MealView, type MealsModel, type RecentPlace } from "./lib/meal-model";
+import { mealLocal, mealLocalToIso, mealZoneLabel, timeLabel } from "./lib/meal-time";
 import { shiftDay } from "./lib/day";
 import { NUTRIENTS, NUTRIENT_GROUP_LABEL, formatNutrient, type NutrientGroup, type Nutrients } from "./lib/meal-nutrients";
 import { MEAL_SHARE, dailyTargets, mealShareTargets } from "./lib/meal-targets";
@@ -139,10 +140,10 @@ const EMPTY_PLACE = (kind: PlaceKind): PlaceValue => ({ kind, name: "", url: "",
 
 function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => void }) {
   const [photos, setPhotos] = useState<Picked[]>([]);
-  const [eatenAt, setEatenAt] = useState(() => bangkokLocal(new Date()));
+  const [eatenAt, setEatenAt] = useState(() => mealLocal(new Date()));
   const [timeSource, setTimeSource] = useState<TakenAtSource | null>(null);
-  const [mealType, setMealType] = useState<MealType>(() => defaultMealType(hourOf(bangkokLocal(new Date()))));
-  const [place, setPlace] = useState<PlaceValue>(() => EMPTY_PLACE(defaultPlaceKind(defaultMealType(hourOf(bangkokLocal(new Date()))))));
+  const [mealType, setMealType] = useState<MealType>(() => defaultMealType(hourOf(mealLocal(new Date()))));
+  const [place, setPlace] = useState<PlaceValue>(() => EMPTY_PLACE(defaultPlaceKind(defaultMealType(hourOf(mealLocal(new Date()))))));
   const [placeKey, setPlaceKey] = useState(0);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -154,7 +155,7 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
   const placeTouched = useRef(false);
 
   function applyTime(at: Date, source: TakenAtSource) {
-    const local = bangkokLocal(at);
+    const local = mealLocal(at);
     setEatenAt(local);
     setTimeSource(source);
     const type = defaultMealType(hourOf(local));
@@ -205,7 +206,7 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
     setNote("");
     typeTouched.current = false;
     placeTouched.current = false;
-    const local = bangkokLocal(new Date());
+    const local = mealLocal(new Date());
     const type = defaultMealType(hourOf(local));
     setEatenAt(local);
     setTimeSource(null);
@@ -220,7 +221,7 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
     setMessage(null);
     try {
       const form = new FormData();
-      form.set("eatenAt", bangkokLocalToIso(eatenAt));
+      form.set("eatenAt", mealLocalToIso(eatenAt));
       form.set("mealType", mealType);
       form.set("placeKind", place.kind);
       form.set("placeName", place.kind === "out" ? place.name : "");
@@ -279,9 +280,9 @@ function AddMealForm({ model, onSaved }: { model: MealsModel; onSaved: () => voi
           <section className="ml-section" aria-label="いつ">
             <h3>いつ</h3>
             <div className="ml-when">
-              <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy}
+              <input type="datetime-local" aria-label={`食べた時刻(${mealZoneLabel(eatenAt)})`} value={eatenAt} disabled={busy}
                 onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
-              <span className="ml-tz">バンコク時間</span>
+              <span className="ml-tz">{mealZoneLabel(eatenAt)}</span>
             </div>
             {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
             <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))}
@@ -477,7 +478,7 @@ function PlaceLabel({ meal }: { meal: MealView }) {
 
 export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: MealView; recent: RecentPlace[]; showDay?: boolean; grouped?: boolean; onChanged: () => void }) {
   const [items, setItems] = useState<EditItem[]>(meal.items);
-  const [eatenAt, setEatenAt] = useState(() => bangkokLocal(new Date(meal.eatenAt)));
+  const [eatenAt, setEatenAt] = useState(() => mealLocal(new Date(meal.eatenAt)));
   const [mealType, setMealType] = useState<MealType>(meal.mealType);
   const [place, setPlace] = useState<PlaceValue>({ kind: meal.placeKind, name: meal.placeName, url: meal.placeUrl, lat: null, lng: null });
   const [dirty, setDirty] = useState(false);
@@ -487,15 +488,15 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copying, setCopying] = useState(false);
-  const [copyAt, setCopyAt] = useState(() => bangkokLocal(new Date()));
-  const [copyType, setCopyType] = useState<MealType>(() => defaultMealType(hourOf(bangkokLocal(new Date()))));
+  const [copyAt, setCopyAt] = useState(() => mealLocal(new Date()));
+  const [copyType, setCopyType] = useState<MealType>(() => defaultMealType(hourOf(mealLocal(new Date()))));
   // 開いた(または最後にサーバーと揃えた)ときの更新時刻。保存のとき送り、ほかの画面(アプリ)で直されていたら 409 で止める(§5.5)
   const [base, setBase] = useState(meal.updatedAt);
   const [syncedNote, setSyncedNote] = useState(meal.note);
   // 直していなければ、新しい内容に揃える(描画の途中で揃える React の書き方)。直している途中なら、そのまま(保存すると 409 で知らせる)
   if (meal.updatedAt !== base && !dirty) {
     setItems(meal.items);
-    setEatenAt(bangkokLocal(new Date(meal.eatenAt)));
+    setEatenAt(mealLocal(new Date(meal.eatenAt)));
     setMealType(meal.mealType);
     setPlace({ kind: meal.placeKind, name: meal.placeName, url: meal.placeUrl, lat: null, lng: null });
     // 書きかけのメモは残す
@@ -548,7 +549,7 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
     method: "PUT", headers: { "content-type": "application/json" },
     body: JSON.stringify({
       confirm,
-      eatenAt: bangkokLocalToIso(eatenAt),
+      eatenAt: mealLocalToIso(eatenAt),
       mealType,
       placeKind: place.kind,
       placeName: place.kind === "out" ? place.name : "",
@@ -585,7 +586,7 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
     void request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "keep_photo", photoId }) }, "写真を整理できませんでした。");
   };
   const copy = async () => {
-    if (await request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "copy", eatenAt: bangkokLocalToIso(copyAt), mealType: copyType }) }, "複製できませんでした。")) setCopying(false);
+    if (await request(`/api/meals/${meal.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "copy", eatenAt: mealLocalToIso(copyAt), mealType: copyType }) }, "複製できませんでした。")) setCopying(false);
   };
   const discard = () => {
     if (window.confirm("この食事を消します。元には戻せません。")) void request(`/api/meals/${meal.id}`, { method: "DELETE" }, "消せませんでした。");
@@ -662,8 +663,8 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
               {editWhen ? (
                 <div className="ml-when-edit">
                   <div className="ml-when">
-                    <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setDirty(true); }} />
-                    <span className="ml-tz">バンコク時間</span>
+                    <input type="datetime-local" aria-label={`食べた時刻(${mealZoneLabel(eatenAt)})`} value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setDirty(true); }} />
+                    <span className="ml-tz">{mealZoneLabel(eatenAt)}</span>
                   </div>
                   <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={(type) => { setMealType(type); setDirty(true); }} />
                   <PlaceFields idPrefix={`edit-${meal.id}`} value={place} recent={recent} disabled={busy} onChange={(next) => { setPlace(next); setDirty(true); }} />
@@ -673,8 +674,8 @@ export function MealCard({ meal, recent, showDay, grouped, onChanged }: { meal: 
                 <div className="ml-when-edit ml-copy" role="group" aria-label="食事の複製">
                   <p className="ml-hint">この食事の品目と場所を写して、別の時刻の食事を作ります(写真・メモは写しません)。</p>
                   <div className="ml-when">
-                    <input type="datetime-local" aria-label="複製する食事の時刻(バンコク時間)" value={copyAt} disabled={busy} onChange={(event) => setCopyAt(event.target.value)} />
-                    <span className="ml-tz">バンコク時間</span>
+                    <input type="datetime-local" aria-label={`複製する食事の時刻(${mealZoneLabel(copyAt)})`} value={copyAt} disabled={busy} onChange={(event) => setCopyAt(event.target.value)} />
+                    <span className="ml-tz">{mealZoneLabel(copyAt)}</span>
                   </div>
                   <Chips label="複製する食事の種類" value={copyType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={setCopyType} />
                   <button type="button" className="add-button" disabled={busy || !copyAt} onClick={() => void copy()}>この内容で複製する</button>

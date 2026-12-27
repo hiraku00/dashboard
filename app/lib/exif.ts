@@ -1,6 +1,8 @@
 /** JPEG の EXIF から、撮影時刻と位置(GPS)だけを読む。I/O の無い純関数(ブラウザの縮小の前に、元のファイルへ掛ける)。
  *  読めない・無いものは null。壊れたファイルでも例外にはしない。 */
 
+import { mealLocalToIso } from "./meal-time.ts";
+
 export type ExifInfo = { takenAt: string | null; lat: number | null; lng: number | null };
 
 const EMPTY: ExifInfo = { takenAt: null, lat: null, lng: null };
@@ -66,17 +68,18 @@ function coordinate(reader: Reader, gps: Map<number, Entry>, refTag: number, val
   return Math.abs(signed) <= limit ? Math.round(signed * 1e6) / 1e6 : null;
 }
 
-/** "2026:12:01 12:34:56" と "+07:00" から、"2026-12-01T12:34:56+07:00"。オフセットが無ければ defaultOffset(既定はアプリの Asia/Bangkok) */
-export function exifDateToIso(date: string, offset: string | null, defaultOffset = "+07:00"): string | null {
+/** "2026:12:01 12:34:56" と "+07:00" から、"2026-12-01T12:34:56+07:00"。オフセットが無ければ defaultOffset(既定は、その日の滞在先の時差。meal-time.ts) */
+export function exifDateToIso(date: string, offset: string | null, defaultOffset?: string): string | null {
   const match = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(date.trim());
   if (!match) return null;
   const zone = offset && /^[+-]\d{2}:\d{2}$/.test(offset.trim()) ? offset.trim() : defaultOffset;
-  const iso = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}${zone}`;
+  const local = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}`;
+  const iso = zone ? `${local}${zone}` : mealLocalToIso(local);
   return Number.isNaN(new Date(iso).getTime()) ? null : iso;
 }
 
 /** TIFF の先頭(バイト順の "II" / "MM")から、撮影時刻と位置を読む */
-function parseTiff(view: DataView, tiff: number, defaultOffset: string): ExifInfo {
+function parseTiff(view: DataView, tiff: number, defaultOffset?: string): ExifInfo {
   const order = view.getUint16(tiff);
   const little = order === 0x4949;
   if (!little && order !== 0x4d4d) return EMPTY;
@@ -124,7 +127,7 @@ function scannedTiffOffset(view: DataView): number {
   return -1;
 }
 
-export function readExif(buffer: ArrayBuffer, defaultOffset = "+07:00"): ExifInfo {
+export function readExif(buffer: ArrayBuffer, defaultOffset?: string): ExifInfo {
   try {
     const view = new DataView(buffer);
     const jpeg = jpegTiffOffset(view);

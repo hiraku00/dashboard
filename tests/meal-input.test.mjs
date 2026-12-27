@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mergeAnswers, normalizeAnswers, defaultMealType, defaultPlaceKind, isMealDay, mealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
+import { mergeAnswers, normalizeAnswers, defaultMealType, defaultPlaceKind, isMealDay, normalizeAnalysis, normalizeDetail, normalizeEatenAt, normalizeFood, normalizeItems, normalizeMealFields, normalizeMenu, normalizeMenuItems, normalizeNotes, normalizeCustomFood } from "../app/lib/meal-input.ts";
 import { emptyNutrients } from "../app/lib/meal-nutrients.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
@@ -7,11 +7,6 @@ const per100 = { ...emptyNutrients(), kcal: 156 };
 const ITEM = { name: "ガパオライス", nameTh: "ข้าวกะเพรา", grams: 350, source: "estimate", confidence: 0.85, portionNote: "皿は直径25cm", per100, ingredients: [{ label: "精白米 めし", grams: 200, foodCode: "01088" }] };
 
 describe("time", () => {
-  test("a meal's day follows Asia/Bangkok, not UTC", () => {
-    expect(mealDay("2026-12-01T18:30:00.000Z")).toBe("2026-12-02");
-    expect(mealDay("2026-12-01T16:59:59.000Z")).toBe("2026-12-01");
-  });
-
   test("meal type and place default by the hour", () => {
     expect(defaultMealType(7)).toBe("breakfast");
     expect(defaultMealType(12)).toBe("lunch");

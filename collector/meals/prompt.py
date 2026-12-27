@@ -70,7 +70,7 @@ MEAL_TYPE_JA = {"breakfast": "朝食", "lunch": "昼食", "dinner": "夕食", "s
 
 
 def build_prompt(meal: dict, photo_files: list[str], index_file: str, reference_files: dict[str, str] | None = None, retry_note: str = "") -> str:
-    """meal: Portal の解析待ちの食事(+ eatenAtLocal)。reference_files: {用途: ファイル名}(dishes・portion_guide・custom_foods・history のうち、置いたもの)。"""
+    """meal: Portal の解析待ちの食事(eatenAtLocal は時間帯の名前つきの時刻)。reference_files: {用途: ファイル名}(dishes・portion_guide・custom_foods・history のうち、置いたもの)。"""
     reference = reference_files or {}
     place = "家" if meal.get("placeKind") == "home" else f"外食({meal.get('placeName') or '店名なし'})"
     memo = (meal.get("note") or "").strip()
@@ -81,7 +81,7 @@ def build_prompt(meal: dict, photo_files: list[str], index_file: str, reference_
         "材料と量(グラム)を、できるだけ正確に答えてください。",
         "",
         "## この食事",
-        f"- 種類: {MEAL_TYPE_JA.get(meal.get('mealType'), '食事')} / 時刻: {meal.get('eatenAtLocal', '')}(バンコク時間)",
+        f"- 種類: {MEAL_TYPE_JA.get(meal.get('mealType'), '食事')} / 時刻: {meal.get('eatenAtLocal', '')}",
         f"- 場所: {place}",
         "- 写真(Read ツールで読む): " + "、".join(photo_files),
         "",

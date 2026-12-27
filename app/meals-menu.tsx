@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { TakenAtSource } from "./lib/exif";
 import { MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
-import { bangkokLocal, bangkokLocalToIso, type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
+import { type CustomFoodView, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
+import { mealLocal, mealLocalToIso, mealZoneLabel } from "./lib/meal-time";
 import type { HistoryItem } from "./lib/meal-stats";
 import { NUTRIENTS, scaleNutrients, sumNutrients, type Nutrients } from "./lib/meal-nutrients";
 import { Chips, CustomFoodForm, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
@@ -96,7 +97,7 @@ type Row = MenuItemView & { key: string };
 const withKeys = (items: MenuItemView[]): Row[] => items.map((item) => ({ ...item, key: crypto.randomUUID() }));
 
 export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsModel; onSaved: () => void; onOpenManager: () => void }) {
-  const nowLocal = () => bangkokLocal(new Date());
+  const nowLocal = () => mealLocal(new Date());
   const [menuId, setMenuId] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [eatenAt, setEatenAt] = useState(nowLocal);
@@ -112,7 +113,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const attached = useAttachedPhotos({
     onTakenAt: (takenAt, source) => {
-      const local = bangkokLocal(takenAt);
+      const local = mealLocal(takenAt);
       setEatenAt(local);
       setTimeSource(source);
       const type = menu?.mealType || defaultMealType(hourOf(local));
@@ -157,7 +158,7 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
     setMessage(null);
     try {
       const form = new FormData();
-      form.set("eatenAt", bangkokLocalToIso(eatenAt));
+      form.set("eatenAt", mealLocalToIso(eatenAt));
       form.set("mealType", mealType);
       form.set("placeKind", place.kind);
       form.set("placeName", place.kind === "out" ? place.name : "");
@@ -216,8 +217,8 @@ export function MenuRecorder({ model, onSaved, onOpenManager }: { model: MealsMo
               <section className="ml-section" aria-label="いつ">
                 <h3>いつ</h3>
                 <div className="ml-when">
-                  <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
-                  <span className="ml-tz">バンコク時間</span>
+                  <input type="datetime-local" aria-label={`食べた時刻(${mealZoneLabel(eatenAt)})`} value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
+                  <span className="ml-tz">{mealZoneLabel(eatenAt)}</span>
                 </div>
                 {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
                 <Chips label="食事の種類" value={mealType} disabled={busy} options={MEAL_TYPES.map((type) => ({ value: type, label: MEAL_TYPE_LABEL[type] }))} onChange={(type) => { typeTouched.current = true; setMealType(type); }} />

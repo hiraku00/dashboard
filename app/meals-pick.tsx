@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { TakenAtSource } from "./lib/exif";
 import { MEAL_TYPES, MEAL_TYPE_LABEL, defaultMealType, defaultPlaceKind, type MealType } from "./lib/meal-input";
-import { bangkokLocal, bangkokLocalToIso, type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
+import { type MealsModel, type MenuItemView, type MenuView } from "./lib/meal-model";
+import { mealLocal, mealLocalToIso, mealZoneLabel } from "./lib/meal-time";
 import type { HistoryItem } from "./lib/meal-stats";
 import { scaleNutrients, sumNutrients } from "./lib/meal-nutrients";
 import { Chips, FoodPicker, MoreDetails, Panel, PlaceFields, TAKEN_AT_NOTE, errorOf, whenSummary, type FoodHit, type PlaceValue } from "./meals-parts";
@@ -20,7 +21,7 @@ type Row = MenuItemView & { key: string; pick: Pick };
 
 export function PickRecorder({ model, onSaved, presetType, presetDay }: { model: MealsModel; onSaved: () => void; presetType?: MealType; presetDay?: string }) {
   const nowLocal = () => {
-    const now = bangkokLocal(new Date());
+    const now = mealLocal(new Date());
     return presetDay && presetDay !== now.slice(0, 10) ? `${presetDay}T12:00` : now;
   };
   const [eatenAt, setEatenAt] = useState(nowLocal);
@@ -42,7 +43,7 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
     onTakenAt: (takenAt, source) => {
       // 写真に時刻が無いときは、いまの値(日別で選んだ日)を変えない
       if (source === "now") return;
-      const local = bangkokLocal(takenAt);
+      const local = mealLocal(takenAt);
       setEatenAt(local);
       setTimeSource(source);
       if (!typeTouched.current) changeType(defaultMealType(hourOf(local)));
@@ -104,7 +105,7 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
     setMessage(null);
     try {
       const form = new FormData();
-      form.set("eatenAt", bangkokLocalToIso(eatenAt));
+      form.set("eatenAt", mealLocalToIso(eatenAt));
       form.set("mealType", mealType);
       form.set("placeKind", place.kind);
       form.set("placeName", place.kind === "out" ? place.name : "");
@@ -189,8 +190,8 @@ export function PickRecorder({ model, onSaved, presetType, presetDay }: { model:
           <section className="ml-section" aria-label="いつ">
             <h3>いつ</h3>
             <div className="ml-when">
-              <input type="datetime-local" aria-label="食べた時刻(バンコク時間)" value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
-              <span className="ml-tz">バンコク時間</span>
+              <input type="datetime-local" aria-label={`食べた時刻(${mealZoneLabel(eatenAt)})`} value={eatenAt} disabled={busy} onChange={(event) => { setEatenAt(event.target.value); setTimeSource(null); }} />
+              <span className="ml-tz">{mealZoneLabel(eatenAt)}</span>
             </div>
             {timeSource ? <p className={`ml-time-note is-${timeSource}`}>{TAKEN_AT_NOTE[timeSource]}</p> : null}
           </section>

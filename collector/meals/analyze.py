@@ -45,8 +45,9 @@ class AnalysisError(RuntimeError):
 
 
 def local_time(iso: str) -> str:
+    """Portal が eatenAtLocal(滞在先の時刻)を返さないときの代わり。"""
     try:
-        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(BANGKOK).strftime("%Y-%m-%d %H:%M")
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(BANGKOK).strftime("%Y-%m-%d %H:%M(バンコク時間)")
     except ValueError:
         return iso
 
@@ -117,7 +118,7 @@ def analyze_photos(photos: list[Path], meal: dict, foods: dict[str, dict], runne
         pairs: list[tuple[dict, dict]] = []
         problems: dict[int, list[str]] = {}
         for attempt in range(MAX_ATTEMPTS):
-            prompt = build_prompt({**meal, "eatenAtLocal": local_time(meal.get("eatenAt", ""))}, names, "foods-index.tsv", reference, retry_note)
+            prompt = build_prompt({**meal, "eatenAtLocal": meal.get("eatenAtLocal") or local_time(meal.get("eatenAt", ""))}, names, "foods-index.tsv", reference, retry_note)
             structured, used_model = runner(prompt, SCHEMA, workdir, model)
             missing = unknown_codes(structured.get("dishes", []), foods)
             pairs, problems = [], {}
