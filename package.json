@@ -16,19 +16,22 @@
     "backup:d1": "node scripts/backup-d1.mjs"
   },
   "dependencies": {
+    "@vitejs/plugin-rsc": "0.5.39",
     "mermaid": "12.3.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
+    "react-server-dom-webpack": "19.3.1",
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",
     "remark-cjk-friendly": "^2.3.3",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "vinext": "1.4.9"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.69.1",
-    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@cloudflare/vite-plugin": "1.72.4",
+    "@cloudflare/vitest-plugin": "1.13.2",
     "@tailwindcss/postcss": "4.2.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.3",
@@ -36,28 +39,27 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
-    "@vitejs/plugin-rsc": "0.5.39",
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.6",
     "jsdom": "^30.0.1",
     "prettier": "^3.9.6",
-    "react-server-dom-webpack": "19.3.1",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
-    "vinext": "1.4.6",
     "vite": "8.3.8",
-    "vitest": "^4.1.11",
-    "wrangler": "4.163.0"
+    "vitest": "^4.1.12",
+    "wrangler": "4.177.0"
+  },
+  "overrides": {
+    "ws": "8.23.4",
+    "vinext": {
+      "fflate": "0.7.5"
+    }
   },
   "type": "module",
   "allowScripts": {
+    "esbuild@0.28.2": true,
     "fsevents@2.3.3": true,
-    "sharp@0.35.2": true,
-    "sharp@0.34.5": true,
     "unrs-resolver@1.11.1": true,
-    "workerd@1.20260815.1": true,
-    "workerd@1.20260515.1": true,
-    "esbuild@0.28.1": true,
-    "esbuild@0.27.3": true
+    "workerd@1.20261217.1": true
   }
 }
