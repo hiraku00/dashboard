@@ -75,9 +75,8 @@ export default defineConfig({
           environment: "node",
           // tests/*.test.mjs を全部拾う。以前は1本ずつ手で並べていたので、新しいテストを足して
           // この一覧に入れ忘れると、黙って実行されず、消したテストの名前は残り続けた。
-          // production-smoke.test.mjs は本番を叩く確認で、`npm run smoke:production` から単独で動かす。
+          // browser-smoke.mjs と production-smoke.mjs は単独で動かす確認なので、名前に .test を付けていない。
           include: ["tests/*.test.mjs"],
-          exclude: ["tests/production-smoke.test.mjs"],
         },
       },
       {

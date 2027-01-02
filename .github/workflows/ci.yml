@@ -42,6 +42,15 @@ jobs:
       - name: Test and build
         run: npm test
 
+      # 画面を開いて確かめるブラウザ。部品(playwright-core)の版に合わせて固定されるので、Chrome の更新では変わらない。
+      - name: Install browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      # ビルドした本番用のバンドルを動かし、全部の画面を開く(tests/browser-smoke.mjs)。
+      - name: Browser smoke test
+        timeout-minutes: 5
+        run: npm run smoke:browser
+
   # Mac 専用の collector のうち、純粋な Python の部分のテスト。macOS の画面操作・文字認識（pyobjc）が
   # 要るテストは、Vision が入っていない環境では自動で飛ばされる（collector/tests/ の importorskip）。
   collector:

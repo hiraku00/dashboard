@@ -43,11 +43,26 @@ jobs:
       - name: Test and build
         run: npm test
 
+      # 画面を開いて確かめるブラウザ。部品(playwright-core)の版に合わせて固定されるので、Chrome の更新では変わらない。
+      - name: Install browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      # ビルドした本番用のバンドルを動かし、全部の画面を開く(tests/browser-smoke.mjs)。
+      - name: Browser smoke test
+        timeout-minutes: 5
+        run: npm run smoke:browser
+
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm exec wrangler -- deploy --config wrangler.jsonc
+        # DEPLOY_SHA は、動いている版がこのコミットかどうかを、次の確認で見分けるための印。
+        run: npm exec wrangler -- deploy --config wrangler.jsonc --var "DEPLOY_SHA:$GITHUB_SHA"
 
-      - name: Smoke test production routes
+      # 確認用の Service Token は任意。無ければ入口(Access に守られているか)だけを確かめる。
+      - name: Smoke test production
+        env:
+          SMOKE_ACCESS_CLIENT_ID: ${{ secrets.SMOKE_ACCESS_CLIENT_ID }}
+          SMOKE_ACCESS_CLIENT_SECRET: ${{ secrets.SMOKE_ACCESS_CLIENT_SECRET }}
+          SMOKE_EXPECT_SHA: ${{ github.sha }}
         run: npm run smoke:production

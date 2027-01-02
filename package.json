@@ -12,7 +12,8 @@
     "test": "npm run build && vitest run",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "typecheck": "wrangler types && tsc --noEmit",
-    "smoke:production": "node tests/production-smoke.test.mjs",
+    "smoke:browser": "node tests/browser-smoke.mjs",
+    "smoke:production": "node tests/production-smoke.mjs",
     "backup:d1": "node scripts/backup-d1.mjs"
   },
   "dependencies": {
@@ -42,6 +43,7 @@
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.6",
     "jsdom": "^30.0.1",
+    "playwright-core": "1.66.1",
     "prettier": "^3.9.6",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",

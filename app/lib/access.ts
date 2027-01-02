@@ -61,6 +61,12 @@ export function readWorkoutClientIds(env: Record<string, unknown>): string[] {
   return readClientIds(env, "ACCESS_WORKOUT_CLIENT_IDS");
 }
 
+/** デプロイ直後の確認(GitHub Actions)の Service Token の client id。Worker の secret
+ *  ACCESS_DEPLOY_CHECK_CLIENT_IDS にカンマ区切りで入れる。入れたトークンは /api/deploy-check だけを呼べる(docs/deployment-and-access.md)。 */
+export function readDeployCheckClientIds(env: Record<string, unknown>): string[] {
+  return readClientIds(env, "ACCESS_DEPLOY_CHECK_CLIENT_IDS");
+}
+
 function readClientIds(env: Record<string, unknown>, name: string): string[] {
   const value = typeof env[name] === "string" ? (env[name] as string) : "";
   return value.split(",").map((id) => id.trim()).filter(Boolean);
@@ -72,6 +78,7 @@ function restrictedPaths(identity: AccessIdentity, env: Record<string, unknown>)
   if (readAppClientIds(env).includes(identity.commonName)) return (pathname) => pathname === "/api/meals" || pathname.startsWith("/api/meals/");
   if (readHealthClientIds(env).includes(identity.commonName)) return (pathname) => pathname === "/api/health/daily";
   if (readWorkoutClientIds(env).includes(identity.commonName)) return (pathname) => pathname === "/api/workouts/sync";
+  if (readDeployCheckClientIds(env).includes(identity.commonName)) return (pathname) => pathname === "/api/deploy-check";
   return null;
 }
 
