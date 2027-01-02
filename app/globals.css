@@ -39,7 +39,7 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
 .summary-grid { display:flex; align-items:center; gap:0; margin:0; padding:0; }.summary-card { display:flex; align-items:baseline; gap:5px; min-height:24px; padding:0 16px; border-left:1px solid var(--line); }.summary-card:first-child { padding-left:0; border-left:0; }.summary-card span { color:var(--muted); font-size:11px; font-weight:650; }.summary-card strong { color:var(--ink); font-size:16px; line-height:1; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }.summary-card small { color:var(--faint); font-size:11px; }
 .library-panel { overflow:hidden; border:1px solid rgba(255,255,255,.9); border-radius:16px; background:var(--surface); box-shadow:0 1px 2px rgba(0,0,0,.04),0 18px 48px rgba(24,39,75,.07); backdrop-filter:blur(26px) saturate(160%); }
 .library-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 24px 8px; }.result-count { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
-.filters { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:9px; padding:0 24px 10px; border-bottom:1px solid var(--line); }.filters select,.filters input,.form-grid input,.form-grid select,.editor textarea,.links-editor input { width:100%; min-height:38px; border:1px solid var(--line-strong); border-radius:9px; background:rgba(255,255,255,.82); color:var(--ink); padding:7px 10px; box-shadow:inset 0 1px 2px rgba(0,0,0,.025); }.filters select:hover,.filters input:hover,.form-grid input:hover,.form-grid select:hover,.editor textarea:hover,.links-editor input:hover { border-color:rgba(60,60,67,.45); }.filters input::placeholder,.editor input::placeholder,.editor textarea::placeholder { color:#929297; }.search { position:relative; }.search span { position:absolute; top:7px; left:12px; color:var(--muted); font-size:16px; }.search input { padding-left:31px; padding-right:44px; }
+.filters { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:9px; padding:0 24px 10px; border-bottom:1px solid var(--line); }.filters select,.filters input,.form-grid input,.form-grid select,.editor textarea,.title-field input,.links-editor input { width:100%; min-height:38px; border:1px solid var(--line-strong); border-radius:9px; background:rgba(255,255,255,.82); color:var(--ink); padding:7px 10px; box-shadow:inset 0 1px 2px rgba(0,0,0,.025); }.filters select:hover,.filters input:hover,.form-grid input:hover,.form-grid select:hover,.editor textarea:hover,.links-editor input:hover { border-color:rgba(60,60,67,.45); }.filters input::placeholder,.editor input::placeholder,.editor textarea::placeholder { color:#929297; }.search { position:relative; }.search span { position:absolute; top:7px; left:12px; color:var(--muted); font-size:16px; }.search input { padding-left:31px; padding-right:44px; }
 .search .search-limit { top:50%; left:auto; right:10px; transform:translateY(-50%); font-size:11px; color:var(--muted); }
 .search-limit { position:absolute; font-size:11px; color:var(--muted); letter-spacing:.02em; pointer-events:none; }
 .notice { margin:8px 24px 0; border:1px solid rgba(10,132,255,.28); border-radius:10px; background:var(--blue-soft); color:#0057aa; padding:8px 10px; font-size:12px; }.toast-notice { position:fixed; z-index:1300; top:92px; right:24px; width:min(360px,calc(100vw - 48px)); margin:0; box-shadow:0 10px 28px rgba(24,39,75,.14); }.item-list { padding:0 24px; }.table-scroll { overflow-x:auto; }.content-table { width:100%; min-width:1162px; border-collapse:collapse; table-layout:fixed; }.content-table th { height:34px; border-bottom:1px solid var(--line-strong); background:var(--surface-solid); color:var(--faint); font-size:11px; font-weight:750; letter-spacing:.045em; text-align:left; white-space:nowrap; }.content-table td { height:56px; border-bottom:1px solid var(--line); padding:6px 8px 6px 0; vertical-align:middle; overflow:hidden; }.content-table tbody tr { height:56px; transition:background-color 150ms ease; }.content-table tbody tr:hover { background:rgba(10,132,255,.04); }.table-scroll.is-loading { opacity:.5; pointer-events:none; transition:opacity 150ms ease; }
@@ -178,9 +178,9 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
 /* Edit / delete under each library card and on the watch page. The card's
    link is only the thumbnail and text, so these buttons are not nested in it. */
 .texttube-workspace .tt-video-link{display:block;color:inherit;text-decoration:none}
-.texttube-workspace .tt-card-menu{display:flex;flex-direction:column;align-items:flex-end;padding:0 12px 8px}.texttube-workspace .tt-card-menu summary{display:grid;place-items:center;width:32px;height:24px;border-radius:8px;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;list-style:none;user-select:none}.texttube-workspace .tt-card-menu summary::-webkit-details-marker{display:none}.texttube-workspace .tt-card-menu summary:hover,.texttube-workspace .tt-card-menu[open] summary{background:var(--blue-soft);color:var(--blue-strong)}.texttube-workspace .tt-card-menu .tt-card-actions{padding:6px 0 4px}.texttube-workspace .tt-card-actions{display:flex;gap:6px;padding:0 12px 12px}
+.texttube-workspace .tt-card-menu{display:flex;flex-direction:column;align-items:flex-end;padding:0 12px 8px}.texttube-workspace .tt-card-menu summary{display:grid;place-items:center;width:32px;height:24px;border-radius:8px;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;list-style:none;user-select:none}.texttube-workspace .tt-card-menu summary::-webkit-details-marker{display:none}.texttube-workspace .tt-card-menu summary:hover,.texttube-workspace .tt-card-menu[open] summary{background:var(--blue-soft);color:var(--blue-strong)}.texttube-workspace .tt-card-menu .tt-card-actions{padding:6px 0 4px}.texttube-workspace .tt-card-actions{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 12px}
 .texttube-workspace .tt-card-actions a{display:inline-flex;align-items:center;text-decoration:none}
-.texttube-workspace .tt-card-actions :is(a,button){min-height:32px;border:1px solid var(--line-strong);border-radius:8px;background:transparent;color:var(--blue-strong);padding:4px 12px;font-size:13px;cursor:pointer}
+.texttube-workspace .tt-card-actions :is(a,button){min-height:32px;border:1px solid var(--line-strong);border-radius:8px;background:transparent;color:var(--blue-strong);padding:4px 12px;font-size:13px;white-space:nowrap;cursor:pointer}
 .texttube-workspace .tt-card-actions :is(a,button):hover{background:var(--blue-soft)}
 .texttube-workspace .tt-card-actions button.danger{color:#c4314b}
 .texttube-workspace .tt-card-actions button.danger:hover{background:rgba(196,49,75,.08)}
@@ -206,7 +206,7 @@ h1,h2,h3 { color:var(--ink); } h1 { margin:0; font-size:30px; line-height:1.1; l
    user pan sideways.  Smaller widths reflow into readable columns instead. */
 .todo-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;min-height:0;align-items:start;padding-bottom:0;scroll-snap-type:none}.todo-column{min-width:0;min-height:460px;flex:none}.todo-card{min-width:0}
 @media(max-width:1180px){.todo-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:760px){.todo-board{grid-template-columns:1fr;margin-inline:0;padding-inline:0}.todo-column{width:100%;flex-basis:auto}}
+@media(max-width:760px){.todo-board{grid-template-columns:1fr;margin-inline:0;padding-inline:0}.todo-column{width:100%;min-height:0;flex-basis:auto}}
 /* 監視リスト用の `.table-scroll{overflow:visible}`(≤760px) が資産管理の表の横スクロールまで
    潰していたため、資産管理側だけスクロールを戻し、先頭列を固定する。PC幅には影響しない。 */
 @media(max-width:760px){
@@ -1270,8 +1270,6 @@ button.mp-cal-day:hover,button.mp-cal-day:focus-visible { border-color:var(--blu
 
 /* 習慣タブの年のカレンダーと、月次カレンダーの飲酒の印。色は3つ(やった=濃い琥珀色、やっていない=薄い灰色、判定できない=枠だけ)。 */
 :root { --yc-on:#b45309; --yc-on-habit:#16804f; --yc-off:#dcdde2; --yc-frame:#a1a1a8; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --yc-on:#f59e0b; --yc-on-habit:#34d399; --yc-off:#3a3b42; --yc-frame:#8e8e93; } }
-:root[data-theme="dark"] { --yc-on:#f59e0b; --yc-on-habit:#34d399; --yc-off:#3a3b42; --yc-frame:#8e8e93; }
 .mp-toggle { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:14px; cursor:pointer; }
 .mp-drink-mark { position:absolute; top:4px; right:6px; color:var(--yc-on); font-size:13px; font-style:normal; line-height:1; }
 /* 飲酒の編集: 日の右上の印(押すと編集画面)、手で直した日の「手」バッジ、編集画面 */
@@ -1608,21 +1606,20 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .ms-stat small { color:var(--muted); font-size:11px; font-weight:600; }
 .ms-wide { grid-column:1 / -1; }
 @media (max-width:600px) { .mb-grid { grid-template-columns:1fr 1fr; gap:12px 10px; } .mb-head strong { font-size:15px; } .ml-mode.is-three button small { display:none; } .ml-mode.is-three button { min-height:56px; } }
-@media (prefers-color-scheme:dark) { .mb-segment button.is-current { background:rgba(255,255,255,.16); color:inherit; } .mb-mark { background:rgba(255,255,255,.6); } }
 .ml-field input[type="number"],.ml-field input[type="date"],.mp-picked input[type="number"],.ml-memo-line[type="search"] { min-height:38px; border:1px solid var(--line-strong); border-radius:9px; background:#fff; padding:6px 10px; color:var(--ink); font-size:14px; font-weight:400; }
 @media (max-width:600px) { .ml-field input[type="number"],.ml-field input[type="date"],.ml-memo-line[type="search"] { font-size:16px; } }
-/* 食事: スマホ幅では見出しとポータルメニューを流し、タブだけ上に固定する(固定部分が画面の4分の1を占めないように) */
+/* タブのある画面: スマホ幅では見出しとポータルメニューを流し、タブだけ上に固定する(固定部分が画面の4分の1を占めないように) */
 @media(max-width:760px){
   .portal-chrome.is-tabs-sticky { display:contents; }
   .portal-chrome.is-tabs-sticky > .asset-tabs { position:sticky; top:0; z-index:1000; margin:0 -12px; padding:6px 12px 0; border-bottom:1px solid rgba(60,60,67,.12); background:rgba(238,240,245,.94); backdrop-filter:blur(18px) saturate(150%); }
   .portal-chrome.is-tabs-sticky > .portal-header { padding-top:14px; }
+  .mp-day { scroll-margin-top:60px; }
 }
 /* メニュー作成の履歴は、下の「食品を探す」と「保存する」が遠くならないように、中でスクロールする */
 .mp-history[aria-label="足せる履歴"] { max-height:300px; overflow-y:auto; }
 /* ヘルスケア(/health)。グラフは食事の推移(.ms-*)と同じ部品 */
 .mb-segment a { display:inline-flex; align-items:center; min-height:36px; border-radius:9px; padding:6px 12px; color:var(--muted); font-size:13px; font-weight:700; white-space:nowrap; text-decoration:none; }
 .mb-segment a.is-current { background:#fff; color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.12); }
-@media (prefers-color-scheme:dark) { .mb-segment a.is-current { background:rgba(255,255,255,.16); color:inherit; } }
 .hl-received { font-size:13px; }
 .hl-latest { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
 .hl-latest .ms-stat { background:var(--surface); border:1px solid var(--line); }
@@ -1725,3 +1722,5 @@ a.mp-yc-cell:hover,a.mp-yc-cell:focus-visible { outline:2px solid var(--blue); o
 .wk-archived summary { cursor:pointer; color:var(--muted); font-size:12px; }
 @media (max-width:900px) { .wk-layout,.wk-layout-exercises { grid-template-columns:1fr; } }
 @media (prefers-reduced-motion:reduce) { .wk-day,.wk-bars i { transition:none; } }
+/* iPhone・iPad は、文字が16pxより小さい入力欄を押すと画面を拡大して戻さない。画面ごとの指定に関わらず、スマホ幅とタッチ端末では16pxにそろえる */
+@media (max-width:760px),(pointer:coarse) { input:not([type="checkbox"],[type="radio"]),select,textarea { font-size:16px!important; } }

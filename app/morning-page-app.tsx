@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PortalHeader } from "./portal-nav";
+import { Modal, confirmDiscard } from "./modal";
 import { MORNING_RANGES, MORNING_TABS, type CalendarDay, type MorningDay, type MorningPageModel, type MorningRange, type MorningTab, type OutfitItemCount, type TrendPoint } from "./lib/morning-page-model";
 import { OUTFIT_LAYERS, emptyOutfit, type OutfitLayer } from "./lib/outfit";
 import { drinkingState, habitCellState, monthlyOnCounts, withManualDrinking, yearCalendarLayout, type CellState, type DrinkingDay, type HabitStats } from "./lib/morning-habits";
@@ -940,12 +941,7 @@ function DrinkingDialog({ date, day, onClose, onSaved }: { date: string; day: Dr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const url = `/api/morning-pages/drinking/${date}`;
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  const dismiss = () => { if (!busy && confirmDiscard(note !== (day?.manual ? day.note : ""))) onClose(); };
 
   async function send(init: RequestInit, next: Manual | null) {
     setBusy(true);
@@ -970,11 +966,10 @@ function DrinkingDialog({ date, day, onClose, onSaved }: { date: string; day: Dr
   const word = (value: { status: "yes" | "no" }) => (value.status === "yes" ? "飲んだ" : "飲んでいない");
   const auto = day?.auto ?? null;
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <div className="editor mp-drink-dialog" role="dialog" aria-modal="true" aria-labelledby="mp-drink-title">
+    <Modal className="mp-drink-dialog" labelledBy="mp-drink-title" onClose={dismiss}>
         <div className="editor-heading">
           <h2 id="mp-drink-title">{date.slice(0, 4)}/{shortDate(date)}({weekdayLabel(date)})の飲酒</h2>
-          <button type="button" className="close-button" aria-label="閉じる" disabled={busy} onClick={onClose}>×</button>
+          <button type="button" className="close-button" aria-label="閉じる" disabled={busy} onClick={dismiss}>×</button>
         </div>
         <dl className="mp-drink-facts">
           <dt>現在の判定</dt>
@@ -992,7 +987,6 @@ function DrinkingDialog({ date, day, onClose, onSaved }: { date: string; day: Dr
           <button type="button" className="cancel-button" disabled={busy || !day?.manual} title={day?.manual ? undefined : "手で直した値がある日だけ戻せます"} onClick={() => send({ method: "DELETE" }, null)}>自動判定に戻す</button>
         </div>
         <p className="mp-faint">手で直した値は、自動判定とは別に保存します。auto-daily-report から送り直しても消えません。</p>
-      </div>
-    </div>
+    </Modal>
   );
 }

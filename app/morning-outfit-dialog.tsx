@@ -1,23 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MAX_OUTFIT_CHARS } from "./lib/morning-page-input";
 import { OUTFIT_LAYERS, emptyOutfit, type Outfit } from "./lib/outfit";
+import { Modal, confirmDiscard } from "./modal";
 
 /** その日の服装(上・中・下の品名とブランド)を手で直す。送られた値は書き換えず、別に保存する。
  *  入力の候補には、表示中の期間に書いた品名・ブランドを出す(書き方を揃えるため) */
 export function OutfitDialog({ date, title, outfit, manual, itemNames, brandNames, onClose, onSaved }: {
   date: string; title: string; outfit: Outfit | null; manual: boolean; itemNames: string[]; brandNames: string[]; onClose: () => void; onSaved: () => void;
 }) {
-  const [draft, setDraft] = useState<Outfit>(() => outfit ?? emptyOutfit());
+  const [opened] = useState<Outfit>(() => outfit ?? emptyOutfit());
+  const [draft, setDraft] = useState(opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  const dismiss = () => { if (!busy && confirmDiscard(JSON.stringify(draft) !== JSON.stringify(opened))) onClose(); };
 
   async function send(init: RequestInit) {
     setBusy(true);
@@ -39,12 +37,11 @@ export function OutfitDialog({ date, title, outfit, manual, itemNames, brandName
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <form className="editor mp-drink-dialog" role="dialog" aria-modal="true" aria-labelledby="mp-outfit-title"
-        onSubmit={(event) => { event.preventDefault(); void send({ method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) }); }}>
+    <Modal className="mp-drink-dialog" labelledBy="mp-outfit-title" onClose={dismiss}>
+      <form onSubmit={(event) => { event.preventDefault(); void send({ method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) }); }}>
         <div className="editor-heading">
           <h2 id="mp-outfit-title">{title}の服装</h2>
-          <button type="button" className="close-button" aria-label="閉じる" disabled={busy} onClick={onClose}>×</button>
+          <button type="button" className="close-button" aria-label="閉じる" disabled={busy} onClick={dismiss}>×</button>
         </div>
         {OUTFIT_LAYERS.map(({ key, label }) => (
           <fieldset key={key} className="mp-outfit-fields" disabled={busy}>
@@ -66,6 +63,6 @@ export function OutfitDialog({ date, title, outfit, manual, itemNames, brandName
         </div>
         <p className="mp-faint">手で直した値は、送られた値とは別に保存します。auto-daily-report から送り直しても消えません。</p>
       </form>
-    </div>
+    </Modal>
   );
 }

@@ -255,7 +255,7 @@ API の型の正本は dashboard（`app/lib/workout-model.ts`・`docs/api-refere
 
 ### 8.2 タブとツールバー
 
-既存の画面と同じく **期間はツールバー、切り口はタブ**（`PortalHeader` の `tabsSticky`、`asset-tabs`）。アプリの「ホーム / 履歴 / 種目」に合わせる。
+既存の画面と同じく **期間はツールバー、切り口はタブ**（`PortalHeader` の中に置く `asset-tabs`。スマホ幅ではこれだけが上に残る）。アプリの「ホーム / 履歴 / 種目」に合わせる。
 
 | タブ | `?tab=` | 中身 |
 | --- | --- | --- |
