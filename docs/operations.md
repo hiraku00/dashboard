@@ -52,7 +52,7 @@ Portal同期はDNS解決や接続タイムアウトなどの一時的なネッ�
 D1（`hiraku-watch-list`）には Cloudflare 側の Time Travel（過去の時点への復元）がありますが、復元できる期間は限られます。手元にも SQL ファイルとして保存しておきます。
 
 ```bash
-npm run backup:d1                      # ~/Backups/dashboard/ に dashboard-d1-<日時>.sql を保存
+npm run backup:d1                      # ~/Backups/dashboard/ に dashboard-d1-<日時>.sql と、r2/ に R2 のファイルを保存
 node scripts/backup-d1.mjs <出力先>     # 出力先を変える（リポジトリの中は指定できない）
 ```
 
@@ -60,7 +60,9 @@ node scripts/backup-d1.mjs <出力先>     # 出力先を変える（リポジ�
 - 書き出している間（数秒）、D1 は応答しません（wrangler の確認メッセージにも出ます）。朝の同期や、アプリを使っている最中は避けます。
 - `--keep 8` を付けると、保存に成功したあと、このスクリプトが作った古いファイルを新しい8件だけ残して消します。
 - 保存したファイルは個人データそのものです。リポジトリの外に置き、古いものは手で整理します。
-- R2（TextTube の詳細スクリプト、資産同期の原本）は含みません。
+- D1 に続けて、R2 の取り直せないファイル（食事の写真・品目の画像、TextTube の本文）を `r2/` に保存します（`scripts/backup-r2.mjs`）。対象は、台帳（`storage_objects`）で消されておらず、期限（`expires_at`）のないものです。資産同期の原本は1年の期限つきで、数値は D1 にあるので含みません。
+- R2 は、手元に無いものだけを取り、SHA-256 が台帳と合うことを確かめてから置きます。初回は300件で約6分かかり、次からは増えた分だけです。
+- 手元の R2 のファイルは自動では消しません。画面で消した写真も `r2/` に残ります。残したくないものは手で消します。
 - ウォレット2（`hiraku-manage-asset-wallet2`）は本番から作り直せるので、対象にしていません。
 
 復元は、まず手元で中身を確かめてから行います。
@@ -77,6 +79,18 @@ npx wrangler d1 time-travel restore hiraku-watch-list --timestamp <ISO日時>
 
 本番へ SQL ファイルを流し込む復元（`--remote --file`）は、既存の行と衝突するので、空の D1 に対してだけ行います。
 
+R2 のファイルは、`r2/` の下のパスがそのままキーです。同じキーへ戻せば、D1 の行からまた見えるようになります。
+
+```bash
+npx wrangler r2 object put hiraku-portal-files/<キー> --remote --content-type image/jpeg --file ~/Backups/dashboard/r2/<キー>
+```
+
+R2 の保存だけをやり直すときは、保存済みの SQL ファイルを渡します（D1 は読みません）。
+
+```bash
+node scripts/backup-r2.mjs ~/Backups/dashboard/<dashboard-d1-….sql>
+```
+
 ### 週次の自動実行（launchd）
 
 Mac の launchd に、毎週日曜 03:17（Mac の時刻。眠っていれば起きたあと）に `backup-d1.mjs --keep 8` を実行する登録があります。
@@ -85,8 +99,8 @@ Mac の launchd に、毎週日曜 03:17（Mac の時刻。眠っていれば起
 sh scripts/install-backup-launchd.sh              # 登録する（リポジトリや node の場所を変えたら、もう一度）
 sh scripts/install-backup-launchd.sh --uninstall  # 登録を外す
 launchctl kickstart gui/$(id -u)/com.watch-list.d1-backup   # すぐに1回実行する
-tail ~/Library/Logs/dashboard-d1-backup.log                # 結果（成功なら「保存しました」）
+tail ~/Library/Logs/dashboard-d1-backup.log                # 結果（成功なら D1 と R2 の両方に「保存しました」）
 ```
 
 - 認証は、`wrangler login` で保存された Cloudflare のログインを使います。ログインが切れると、ログに失敗が残ります。
-- 置き場は `~/Backups/dashboard/`（新しい8件）、ログは `~/Library/Logs/dashboard-d1-backup.log` です。
+- 置き場は `~/Backups/dashboard/`（SQL は新しい8件、`r2/` は消さずに足していく）、ログは `~/Library/Logs/dashboard-d1-backup.log` です。

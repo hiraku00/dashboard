@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PortalNavLinks } from "@/app/portal-nav-links";
 
@@ -10,10 +10,10 @@ import { PortalNavLinks } from "@/app/portal-nav-links";
 
 let pathname = "/";
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
-// The real <Link> needs the app router; a plain anchor keeps its onClick contract.
+// The real <Link> needs the app router; a plain anchor keeps its onClick and ref contract.
 vi.mock("next/link", () => ({
-  default: ({ href, children, onClick, className }: { href: string; children: ReactNode; onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void; className?: string; prefetch?: boolean }) => (
-    <a href={href} className={className} onClick={(event) => { onClick?.(event); event.preventDefault(); }}>{children}</a>
+  default: ({ href, children, onClick, className, ref }: { ref?: Ref<HTMLAnchorElement>; href: string; children: ReactNode; onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void; className?: string; prefetch?: boolean }) => (
+    <a ref={ref} href={href} className={className} onClick={(event) => { onClick?.(event); event.preventDefault(); }}>{children}</a>
   ),
 }));
 
@@ -22,7 +22,7 @@ const renderNav = (active = "/") => render(<PortalNavLinks links={links} active=
 const progress = () => document.querySelector(".nav-progress");
 
 beforeEach(() => { pathname = "/"; });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 test("a click on another tab marks it pending and shows the progress bar", () => {
   renderNav();
@@ -94,4 +94,26 @@ test("a second click moves the pending mark to the new tab", () => {
 test("renders every link with its href", () => {
   renderNav();
   expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/watch-list", "/todo"]);
+});
+
+// jsdom has no layout, so the boxes are given here: a 375px row whose 12 links
+// run past its right edge, as on a phone.
+function renderInRow({ rowWidth, contentWidth, linkLeft, active }: { rowWidth: number; contentWidth: number; linkLeft: number; active: string }) {
+  const box = (left: number, width: number) => ({ left, width, right: left + width, top: 0, bottom: 30, height: 30, x: left, y: 0, toJSON: () => ({}) });
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(contentWidth);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(rowWidth);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return this.tagName === "NAV" ? box(12, rowWidth) : box(linkLeft, 60);
+  });
+  render(<nav><PortalNavLinks links={links} active={active} /></nav>);
+  return screen.getByRole("navigation").scrollLeft;
+}
+
+test("brings the current tab to the middle of a row that is wider than the screen", () => {
+  // The link starts 700px into the row: (700 - 12) - (351 - 60) / 2
+  expect(renderInRow({ rowWidth: 351, contentWidth: 980, linkLeft: 700, active: "/todo" })).toBe(542.5);
+});
+
+test("leaves the row alone when every tab already fits", () => {
+  expect(renderInRow({ rowWidth: 1216, contentWidth: 1216, linkLeft: 700, active: "/todo" })).toBe(0);
 });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 /** Gives a tab click an immediate response. Each tab is a Server Component page
  *  that reads D1, so the old page stays on screen, unchanged, until the server
@@ -25,6 +25,21 @@ export function PortalNavLinks({ links, active }: { links: ReadonlyArray<readonl
   const [pending, setPending] = useState<{ href: string; from: string } | null>(null);
   const pendingHref = pending && pending.from === pathname ? pending.href : null;
 
+  // On a phone the row is wider than the screen and every page starts it from
+  // the left, which put the current tab out of sight on 8 of the 12 pages.
+  // Centre it: before the paint after a tab click, and on hydration after a
+  // direct visit or reload. Only the row's own scrollLeft is set, because
+  // scrollIntoView() could also move the page.
+  const activeRef = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => {
+    const link = activeRef.current;
+    const row = link?.closest("nav");
+    if (!link || !row || row.scrollWidth <= row.clientWidth) return;
+    const linkBox = link.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    row.scrollLeft += linkBox.left - rowBox.left - (rowBox.width - linkBox.width) / 2;
+  }, [active]);
+
   // A navigation that never lands (offline, the server erroring) must not leave
   // the bar running for good.
   useEffect(() => {
@@ -45,6 +60,7 @@ export function PortalNavLinks({ links, active }: { links: ReadonlyArray<readonl
       {links.map(([href, label]) => (
         <Link
           key={href}
+          ref={active === href ? activeRef : undefined}
           className={[active === href ? "active" : "", pendingHref === href ? "pending" : ""].filter(Boolean).join(" ")}
           href={href}
           onClick={(event) => onClick(event, href)}
