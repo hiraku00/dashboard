@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local DeBank HTML snapshot importer."""
+"""取得結果の正規化と、JSONL・Keychain の読み書き。scripts/ の同期が使う部品で、単独では動かさない。"""
 
 from __future__ import annotations
 
@@ -7,23 +7,17 @@ import hashlib
 import json
 import logging
 from logging.handlers import RotatingFileHandler
-import mimetypes
-import os
 import re
 import subprocess
 import sys
 import threading
-import time
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
 
-import keyring
 from bs4 import BeautifulSoup
-from exchange import CONNECTORS, ExchangeError, supported_providers, usd_jpy_rate
+from exchange import CONNECTORS, usd_jpy_rate
 
 
 ROOT = Path(__file__).resolve().parent
@@ -46,27 +40,13 @@ logging.basicConfig(
 WALLETS_FILE = DATA / "wallets.json"
 SNAPSHOTS_FILE = DATA / "snapshots.jsonl"
 RUNS_FILE = DATA / "runs.jsonl"
-LIDO_REWARDS_FILE = DATA / "lido-rewards.jsonl"
-USD_JPY_RATES_FILE = DATA / "usd-jpy-rates.json"
 SOURCES_FILE = DATA / "sources.json"
 PORTFOLIO_SNAPSHOTS_FILE = DATA / "portfolio-snapshots.jsonl"
-DAILY_UPDATE_STATE_FILE = DATA / "daily-update-state.json"
-STATIC = ROOT / "static"
 LOCK = threading.Lock()
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def daily_update_state() -> dict:
-    if not DAILY_UPDATE_STATE_FILE.exists():
-        return {}
-    try:
-        value = json.loads(DAILY_UPDATE_STATE_FILE.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -91,50 +71,14 @@ def load_wallets() -> list[dict]:
     return json.loads(WALLETS_FILE.read_text(encoding="utf-8")).get("wallets", [])
 
 
-def save_wallets(wallets: list[dict]) -> None:
-    WALLETS_FILE.write_text(
-        json.dumps({"schema_version": 1, "wallets": wallets}, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
 def load_sources() -> list[dict]:
     if not SOURCES_FILE.exists():
         return []
     return json.loads(SOURCES_FILE.read_text(encoding="utf-8")).get("sources", [])
 
 
-def save_sources(sources: list[dict]) -> None:
-    SOURCES_FILE.write_text(
-        json.dumps({"schema_version": 2, "sources": sources}, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
 def keychain_service(source_id: str) -> str:
     return f"manage-asset/{source_id}"
-
-
-def save_credentials(source_id: str, credentials: dict) -> None:
-    """Store credentials in macOS Keychain, never in the project directory.
-
-    Uses the `keyring` package (Security.framework via ctypes) instead of
-    shelling out to `security add-generic-password -w <value>`: the `security`
-    CLI's non-interactive -w form takes the secret as a literal argv element,
-    which is briefly visible to any other local process via `ps` for the
-    subprocess's lifetime. keyring.set_password() never puts the secret on a
-    command line. Reads still go through `security find-generic-password`
-    (load_credentials below), which only ever passes the secret on stdout,
-    never in argv, and reads back the same login-keychain generic-password
-    item keyring writes here (same service/account naming).
-    """
-    clean = {key: str(credentials.get(key, "")).strip() for key in ("api_key", "api_secret", "passphrase")}
-    if not clean["api_key"] or not clean["api_secret"]:
-        raise ValueError("API KeyとAPI Secretを入力してください")
-    try:
-        keyring.set_password(keychain_service(source_id), "local-user", json.dumps(clean))
-    except Exception as exc:
-        raise ValueError("macOS KeychainへAPI認証情報を保存できませんでした") from exc
 
 
 def load_credentials(source_id: str) -> dict:
@@ -145,13 +89,7 @@ def load_credentials(source_id: str) -> dict:
         )
         return json.loads(result.stdout)
     except (FileNotFoundError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
-        raise ValueError("API認証情報が見つかりません。接続設定から登録してください") from exc
-
-
-def source_public(source: dict) -> dict:
-    output = {key: value for key, value in source.items() if key != "credential_ref"}
-    output["credential_configured"] = bool(source.get("credential_ref"))
-    return output
+        raise ValueError("API認証情報がKeychainに見つかりません。登録の手順は collector/README.md にあります") from exc
 
 
 def latest_portfolio_snapshots() -> list[dict]:
@@ -395,371 +333,3 @@ def latest_snapshots() -> list[dict]:
     for record in records:
         latest[record["wallet_id"]] = record
     return list(latest.values())
-
-
-def json_response(handler: BaseHTTPRequestHandler, payload: dict, status: int = 200) -> None:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json; charset=utf-8")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-AUTO_IMPORT_JOBS: dict[str, dict] = {}
-AUTO_IMPORT_LOCK = threading.Lock()
-
-
-def start_auto_import_job(as_of_date: str, target_wallets: list[dict], run_id: str) -> None:
-    job = {"run_id": run_id, "status": "running", "total": len(target_wallets), "completed": 0, "success": 0, "failed": 0, "results": [], "started_at": time.monotonic()}
-    with AUTO_IMPORT_LOCK:
-        AUTO_IMPORT_JOBS[run_id] = job
-
-    def update(result: dict) -> None:
-        with AUTO_IMPORT_LOCK:
-            job["results"].append(result)
-            job["completed"] += 1
-            if result["status"] == "success":
-                job["success"] += 1
-            else:
-                job["failed"] += 1
-
-    def worker() -> None:
-        try:
-            from debank_auto import DebankAutoError, fetch_wallets_html
-
-            # The FX rate is common to every snapshot in this run. Fetch it
-            # once instead of making two identical API calls per wallet.
-            run_fx_usdjpy = usd_jpy_rate()
-
-            def handle_fetch(fetched) -> None:
-                if fetched.html is None:
-                    append_jsonl(RUNS_FILE, {"schema_version": 1, "record_type": "import_event", "run_id": run_id, "wallet_id": fetched.wallet_id, "wallet_name": fetched.name, "as_of_date": as_of_date, "captured_at": now_iso(), "status": "error", "error": fetched.error})
-                    update({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "error", "error": fetched.error})
-                    return
-                wallet = next(x for x in target_wallets if x["wallet_id"] == fetched.wallet_id)
-                try:
-                    record = build_snapshot_record(
-                        wallet,
-                        fetched.html,
-                        as_of_date,
-                        run_id=run_id,
-                        source="debank_auto_browser",
-                        fx_usdjpy=run_fx_usdjpy,
-                    )
-                    append_jsonl(SNAPSHOTS_FILE, record)
-                    append_jsonl(RUNS_FILE, {"schema_version": 1, "record_type": "import_event", "run_id": run_id, "wallet_id": fetched.wallet_id, "wallet_name": fetched.name, "as_of_date": as_of_date, "captured_at": record["captured_at"], "status": "success"})
-                    update({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "success", "total_usd": record["total_usd"]})
-                except Exception as exc:
-                    update({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "error", "error": str(exc)})
-
-            fetch_wallets_html(target_wallets, on_result=handle_fetch)
-            with AUTO_IMPORT_LOCK:
-                job["status"] = "completed"
-        except Exception as exc:
-            with AUTO_IMPORT_LOCK:
-                job["status"] = "failed"
-                job["error"] = str(exc)
-
-    threading.Thread(target=worker, name=f"auto-import-{run_id}", daemon=True).start()
-
-
-def start_exchange_import_job(target_sources: list[dict], run_id: str) -> None:
-    job = {"run_id": run_id, "status": "running", "total": len(target_sources), "completed": 0, "success": 0, "failed": 0, "results": [], "started_at": time.monotonic()}
-    with AUTO_IMPORT_LOCK:
-        AUTO_IMPORT_JOBS[run_id] = job
-
-    def update(result: dict) -> None:
-        with AUTO_IMPORT_LOCK:
-            job["results"].append(result)
-            job["completed"] += 1
-            if result["status"] == "success":
-                job["success"] += 1
-            else:
-                job["failed"] += 1
-
-    def worker() -> None:
-        for source in target_sources:
-            try:
-                snapshot = build_exchange_snapshot(source)
-                append_jsonl(PORTFOLIO_SNAPSHOTS_FILE, snapshot)
-                append_jsonl(RUNS_FILE, {"schema_version": 2, "record_type": "exchange_import_event", "run_id": snapshot["run_id"], "source_id": source["source_id"], "provider": source["provider"], "captured_at": snapshot["captured_at"], "status": "success"})
-                update({"source_id": source["source_id"], "name": source.get("display_name"), "status": "success", "captured_at": snapshot["captured_at"]})
-            except Exception as exc:
-                update({"source_id": source["source_id"], "name": source.get("display_name"), "status": "error", "error": str(exc)})
-        with AUTO_IMPORT_LOCK:
-            job["status"] = "completed"
-
-    threading.Thread(target=worker, name=f"exchange-import-{run_id}", daemon=True).start()
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
-        return
-
-    def do_GET(self):
-        path = urlparse(self.path).path
-        if path.startswith("/api/wallets/auto-import/") or path.startswith("/api/sources/auto-import/"):
-            run_id = path.rsplit("/", 1)[-1]
-            with AUTO_IMPORT_LOCK:
-                job = dict(AUTO_IMPORT_JOBS.get(run_id, {}))
-                job["results"] = list(AUTO_IMPORT_JOBS.get(run_id, {}).get("results", []))
-            if not job:
-                return json_response(self, {"error": "実行が見つかりません"}, 404)
-            job["elapsed_seconds"] = round(time.monotonic() - job["started_at"], 1) if job["status"] == "running" else round(time.monotonic() - job["started_at"], 1)
-            return json_response(self, job)
-        if path == "/api/state":
-            wallets = load_wallets()
-            snapshots = latest_snapshots()
-            return json_response(self, {"wallets": wallets, "snapshots": snapshots, "sources": [source_public(x) for x in load_sources()], "exchange_snapshots": latest_portfolio_snapshots(), "daily_update": daily_update_state()})
-        if path == "/api/history":
-            return json_response(self, {"runs": read_jsonl(RUNS_FILE), "snapshots": read_jsonl(SNAPSHOTS_FILE), "exchange_snapshots": read_jsonl(PORTFOLIO_SNAPSHOTS_FILE)})
-        if path == "/api/lido-rewards":
-            rows = read_jsonl(LIDO_REWARDS_FILE)
-            return json_response(self, {"symbol": "stETH", "rows": rows})
-        if path == "/api/usd-jpy-rates":
-            payload = json.loads(USD_JPY_RATES_FILE.read_text(encoding="utf-8")) if USD_JPY_RATES_FILE.exists() else []
-            return json_response(self, {"rows": payload})
-        if path == "/api/providers":
-            return json_response(self, {"providers": supported_providers()})
-        if path == "/api/sources":
-            return json_response(self, {"sources": [source_public(x) for x in load_sources()]})
-        if path == "/":
-            target = STATIC / "index.html"
-        else:
-            target = STATIC / path.lstrip("/")
-        if not target.exists() or not target.is_file():
-            self.send_error(404)
-            return
-        body = target.read_bytes()
-        self.send_response(200)
-        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if content_type.startswith("text/") or content_type in {"application/javascript", "application/json"}:
-            content_type += "; charset=utf-8"
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        # This server binds to 127.0.0.1 only, but has no auth of its own --
-        # without an Origin check, any other page open in the same browser
-        # could POST here cross-origin (a `Content-Type: text/plain` fetch
-        # skips CORS preflight) and silently change wallets/sources.
-        origin = self.headers.get("Origin")
-        if origin is not None and origin != f"http://127.0.0.1:{self.server.server_port}":
-            return json_response(self, {"error": "forbidden"}, 403)
-        path = urlparse(self.path).path
-        length = int(self.headers.get("Content-Length", "0"))
-        if length > 6_000_000:
-            return json_response(self, {"error": "リクエストサイズが大きすぎます"}, 413)
-        try:
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if path == "/api/wallets/auto-import":
-                as_of_date = body.get("as_of_date") or date.today().isoformat()
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date):
-                    raise ValueError("基準日はYYYY-MM-DDで指定してください")
-                date.fromisoformat(as_of_date)
-                target_wallets = [w for w in load_wallets() if w.get("enabled", True)]
-                if not target_wallets:
-                    raise ValueError("有効なウォレットが登録されていません")
-                run_id = "run_" + uuid.uuid4().hex[:12]
-                start_auto_import_job(as_of_date, target_wallets, run_id)
-                return json_response(self, {"run_id": run_id, "total": len(target_wallets), "status": "running"}, 202)
-            if path == "/api/sources/auto-import":
-                target_sources = [source for source in load_sources() if source.get("credential_ref") and source.get("enabled", True)]
-                if not target_sources:
-                    raise ValueError("認証情報が設定された有効な取引所がありません")
-                run_id = "run_" + uuid.uuid4().hex[:12]
-                start_exchange_import_job(target_sources, run_id)
-                return json_response(self, {"run_id": run_id, "total": len(target_sources), "status": "running"}, 202)
-            if path.startswith("/api/wallets/auto-import/"):
-                wallet_id = path.rsplit("/", 1)[-1]
-                as_of_date = body.get("as_of_date") or date.today().isoformat()
-                date.fromisoformat(as_of_date)
-                target_wallets = [w for w in load_wallets() if w.get("wallet_id") == wallet_id and w.get("enabled", True)]
-                if not target_wallets:
-                    raise ValueError("選択したウォレットが見つからないか、有効になっていません")
-                run_id = "run_" + uuid.uuid4().hex[:12]
-                start_auto_import_job(as_of_date, target_wallets, run_id)
-                return json_response(self, {"run_id": run_id, "total": 1, "status": "running"}, 202)
-            if path == "/api/sources/auto-import":
-                sources = [s for s in load_sources() if s.get("credential_ref")]
-                if not sources:
-                    raise ValueError("認証情報が設定された取引所がありません")
-                results = []
-                for source in sources:
-                    try:
-                        snapshot = build_exchange_snapshot(source)
-                        append_jsonl(PORTFOLIO_SNAPSHOTS_FILE, snapshot)
-                        append_jsonl(RUNS_FILE, {"schema_version": 2, "record_type": "exchange_import_event", "run_id": snapshot["run_id"], "source_id": source["source_id"], "provider": source["provider"], "captured_at": snapshot["captured_at"], "status": "success"})
-                        results.append({"name": source.get("display_name"), "status": "success", "captured_at": snapshot["captured_at"]})
-                    except Exception as exc:
-                        results.append({"name": source.get("display_name"), "status": "error", "error": str(exc)})
-                return json_response(self, {"results": results})
-            if path == "/api/wallets":
-                wallets = body.get("wallets", [])
-                for wallet in wallets:
-                    wallet["address"] = normalize_address(wallet.get("address", ""))
-                    wallet.setdefault("wallet_id", "wallet_" + uuid.uuid4().hex[:12])
-                    wallet.setdefault("name", wallet["address"][:10])
-                    wallet.setdefault("enabled", True)
-                save_wallets(wallets)
-                return json_response(self, {"wallets": wallets})
-            if path == "/api/sources":
-                provider = str(body.get("provider", ""))
-                if provider not in CONNECTORS:
-                    raise ValueError("対応していない取引所です")
-                source = {
-                    "source_id": "src_" + uuid.uuid4().hex[:12],
-                    "source_type": "exchange",
-                    "provider": provider,
-                    "display_name": str(body.get("display_name") or CONNECTORS[provider].label).strip(),
-                    "enabled": True,
-                    "account_scope": "unified" if provider == "bybit" else "spot",
-                    "created_at": now_iso(),
-                }
-                if not source["display_name"]:
-                    raise ValueError("表示名を入力してください")
-                sources = load_sources()
-                sources.append(source)
-                save_sources(sources)
-                return json_response(self, {"source": source_public(source)})
-            source_match = re.fullmatch(r"/api/sources/([A-Za-z0-9_-]+)/credentials", path)
-            if source_match:
-                source = next((x for x in load_sources() if x["source_id"] == source_match.group(1)), None)
-                if not source:
-                    raise ValueError("接続先が見つかりません")
-                save_credentials(source["source_id"], body)
-                source["credential_ref"] = f"keychain:{keychain_service(source['source_id'])}"
-                sources = load_sources()
-                sources = [source if x["source_id"] == source["source_id"] else x for x in sources]
-                save_sources(sources)
-                return json_response(self, {"source": source_public(source)})
-            source_match = re.fullmatch(r"/api/sources/([A-Za-z0-9_-]+)", path)
-            if source_match:
-                source_id = source_match.group(1)
-                sources = load_sources()
-                if not any(x["source_id"] == source_id for x in sources):
-                    raise ValueError("接続先が見つかりません")
-                save_sources([x for x in sources if x["source_id"] != source_id])
-                return json_response(self, {"deleted": source_id})
-            source_match = re.fullmatch(r"/api/sources/([A-Za-z0-9_-]+)/(test|preview|snapshots)", path)
-            if source_match:
-                source = next((x for x in load_sources() if x["source_id"] == source_match.group(1)), None)
-                if not source:
-                    raise ValueError("接続先が見つかりません")
-                action = source_match.group(2)
-                snapshot = body.get("snapshot") if action == "snapshots" else None
-                if snapshot:
-                    if snapshot.get("source_id") != source["source_id"]:
-                        raise ValueError("保存対象の接続先が一致しません")
-                else:
-                    snapshot = build_exchange_snapshot(source)
-                if action == "test":
-                    return json_response(self, {"ok": True, "message": "接続と残高参照を確認しました", "position_count": len(snapshot["positions"])})
-                if action == "preview":
-                    return json_response(self, {"preview": True, "snapshot": snapshot})
-                append_jsonl(PORTFOLIO_SNAPSHOTS_FILE, snapshot)
-                append_jsonl(RUNS_FILE, {"schema_version": 2, "record_type": "exchange_import_event", "run_id": snapshot["run_id"], "source_id": source["source_id"], "provider": source["provider"], "captured_at": snapshot["captured_at"], "status": "success"})
-                return json_response(self, {"snapshot": snapshot})
-            if path == "/api/import":
-                wallet_id = body.get("wallet_id")
-                as_of_date = body.get("as_of_date") or date.today().isoformat()
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date):
-                    raise ValueError("基準日はYYYY-MM-DDで指定してください")
-                date.fromisoformat(as_of_date)
-                wallet = next((x for x in load_wallets() if x.get("wallet_id") == wallet_id), None)
-                if not wallet:
-                    raise ValueError("対象ウォレットが登録されていません")
-                record = build_snapshot_record(
-                    wallet,
-                    body.get("html", ""),
-                    as_of_date,
-                    run_id=body.get("run_id"),
-                    fx_usdjpy=usd_jpy_rate(),
-                )
-                run_id = record["run_id"]
-                # The UI first asks for a parse preview.  Never persist data
-                # until the user explicitly confirms the snapshot.
-                if body.get("preview"):
-                    return json_response(self, {"record": record, "run_id": run_id, "preview": True})
-                append_jsonl(SNAPSHOTS_FILE, record)
-                append_jsonl(RUNS_FILE, {
-                    "schema_version": 1,
-                    "record_type": "import_event",
-                    "run_id": run_id,
-                    "wallet_id": wallet_id,
-                    "wallet_name": wallet.get("name"),
-                    "as_of_date": as_of_date,
-                    "captured_at": record["captured_at"],
-                    "status": "success",
-                })
-                return json_response(self, {"record": record, "run_id": run_id})
-            if path == "/api/wallets/auto-import":
-                as_of_date = body.get("as_of_date") or date.today().isoformat()
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date):
-                    raise ValueError("基準日はYYYY-MM-DDで指定してください")
-                date.fromisoformat(as_of_date)
-                target_wallets = [w for w in load_wallets() if w.get("enabled", True)]
-                if not target_wallets:
-                    raise ValueError("有効なウォレットが登録されていません")
-                from debank_auto import DebankAutoError, fetch_wallets_html
-                run_id = "run_" + uuid.uuid4().hex[:12]
-                try:
-                    fetch_results = fetch_wallets_html(target_wallets)
-                except DebankAutoError as exc:
-                    raise ValueError(str(exc)) from exc
-                results = []
-                run_fx_usdjpy = usd_jpy_rate()
-                for fetched in fetch_results:
-                    if fetched.html is None:
-                        append_jsonl(RUNS_FILE, {
-                            "schema_version": 1, "record_type": "import_event", "run_id": run_id,
-                            "wallet_id": fetched.wallet_id, "wallet_name": fetched.name,
-                            "as_of_date": as_of_date, "captured_at": now_iso(),
-                            "status": "error", "error": fetched.error,
-                        })
-                        results.append({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "error", "error": fetched.error})
-                        continue
-                    wallet = next((x for x in target_wallets if x["wallet_id"] == fetched.wallet_id), None)
-                    try:
-                        record = build_snapshot_record(
-                            wallet,
-                            fetched.html,
-                            as_of_date,
-                            run_id=run_id,
-                            source="debank_auto_browser",
-                            fx_usdjpy=run_fx_usdjpy,
-                        )
-                        append_jsonl(SNAPSHOTS_FILE, record)
-                        append_jsonl(RUNS_FILE, {
-                            "schema_version": 1, "record_type": "import_event", "run_id": run_id,
-                            "wallet_id": fetched.wallet_id, "wallet_name": fetched.name,
-                            "as_of_date": as_of_date, "captured_at": record["captured_at"],
-                            "status": "success",
-                        })
-                        results.append({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "success", "total_usd": record["total_usd"]})
-                    except Exception as exc:
-                        append_jsonl(RUNS_FILE, {
-                            "schema_version": 1, "record_type": "import_event", "run_id": run_id,
-                            "wallet_id": fetched.wallet_id, "wallet_name": fetched.name,
-                            "as_of_date": as_of_date, "captured_at": now_iso(),
-                            "status": "error", "error": str(exc),
-                        })
-                        results.append({"wallet_id": fetched.wallet_id, "name": fetched.name, "status": "error", "error": str(exc)})
-                return json_response(self, {"run_id": run_id, "results": results})
-            raise ValueError("未対応のAPIです")
-        except Exception as exc:
-            return json_response(self, {"error": str(exc)}, 400)
-
-
-def main():
-    port = int(os.environ.get("PORT", "8877"))
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"Asset tracker: http://127.0.0.1:{port}")
-    server.serve_forever()
-
-
-if __name__ == "__main__":
-    main()

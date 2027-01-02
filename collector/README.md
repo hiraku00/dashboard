@@ -15,6 +15,19 @@ USD/JPYの評価レートは、Yahoo Financeの`USDJPY=X`公開チャートを�
 
 APIキー・API Secret・Passphraseはプロジェクト内に保存しません。既存のKeychainサービス（`manage-asset/<source_id>`）を使用します。Portal同期用Service Tokenも `manage-asset:portal-sync` から取得します。
 
+### ウォレット・取引所を足す
+
+`collector/data/` のファイルに1件足します（画面はありません）。
+
+- ウォレット: `wallets.json` の `wallets` に `{ "wallet_id": "wallet_<任意の英数字>", "address": "0x…", "name": "表示名", "enabled": true }`
+- 取引所: `sources.json` の `sources` に `{ "source_id": "src_<任意の英数字>", "source_type": "exchange", "provider": "<exchange.py の CONNECTORS のキー>", "display_name": "表示名", "enabled": true, "account_scope": "spot", "credential_ref": "keychain:manage-asset/<source_id>" }`（bybit の `account_scope` は `unified`）
+
+取引所のAPIキーは、次のコマンドで登録します。値は聞かれてから `{"api_key":"…","api_secret":"…","passphrase":""}` の形で貼ります。画面には表示されず、コマンドの履歴にも残りません。
+
+```bash
+/usr/local/bin/python3 -m keyring set manage-asset/<source_id> local-user
+```
+
 ## ちきりんオプチャ（LINE）
 
 `line_openchat/` は、Mac版LINEのオープンチャット「集まれテレビっ子」のノートを画面から読み取り、ちきりんのスレッド・コメントをPortalへ同期します。**LINEは参照のみ**で、投稿・リアクション・削除などは行いません（`safety.py`と`tests/test_safety.py`が機械的に禁止・確認しています）。設計・前提・注意点は [docs/chikirin-openchat.md](../docs/chikirin-openchat.md)。

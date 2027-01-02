@@ -8,6 +8,7 @@
  *  Imports app/lib/text.ts by relative path with an explicit .ts extension
  *  rather than the "@/..." alias -- see the matching comment in
  *  app/lib/watch-list-item-input.ts. */
+import { safeUrl } from "./openchat-meta.ts";
 import { clean } from "./text.ts";
 
 export type VideoInput = {
@@ -38,12 +39,15 @@ export function videoInput(body: Record<string, unknown>): { value?: VideoInput;
     return {
       error: `要約が長すぎます(${summaryLength.toLocaleString("ja-JP")}文字)。${SUMMARY_MAX_LENGTH.toLocaleString("ja-JP")}文字以内にしてください。`,
     };
+  // 視聴画面で「元の動画」のリンクになる。javascript: などを保存させない。空は「リンクなし」。
+  const originalUrl = clean(body.originalUrl, 2000);
+  if (originalUrl && !safeUrl(originalUrl)) return { error: "元動画のURLは http:// または https:// で始まる正しい形式にしてください。" };
   return {
     value: {
       title,
       channelName: clean(body.channelName, 500),
       thumbnailUrl: clean(body.thumbnailUrl, 2000),
-      originalUrl: clean(body.originalUrl, 2000),
+      originalUrl,
       summary: clean(body.summary, SUMMARY_MAX_LENGTH),
       publishedAt: clean(body.publishedAt, 40) || null,
       viewCount: Math.max(0, Number(body.viewCount) || 0),

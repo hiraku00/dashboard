@@ -38,7 +38,7 @@ USD/JPYは、個人利用向けに一般的に使われているYahoo Financeの
 
 ```text
 launchd
-  → collector/app.py
+  → collector/scripts/daily_update.py
   → Keychainから source ごとのAPIキーを取得
   → 各API / CSV / ローカルソースを取得
   → 日次スナップショットを生成
