@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { PortalHeader } from "./portal-nav";
+import { Modal } from "./modal";
 import { readErrorMessage, readJson } from "./lib/json";
 import { displayLinkLabel, inferBroadcaster, siteOf } from "./lib/openchat-meta.ts";
 import { ChipGroup, CountFilter, EmptyState, ListHeading, Pagination } from "./list-ui";
@@ -128,14 +129,12 @@ function SyncCommandHelp() {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" className="toolbar-button" onClick={() => setOpen(true)}>同期コマンド</button>
-    {open && <div className="modal-backdrop" role="presentation" onClick={() => setOpen(false)}>
-      <section className="editor sync-command-editor" role="dialog" aria-modal="true" aria-labelledby="sync-command-title" onClick={(event) => event.stopPropagation()}>
+    {open && <Modal className="sync-command-editor" labelledBy="sync-command-title" onClose={() => setOpen(false)}>
         <div className="editor-heading"><h2 id="sync-command-title">ノートの同期コマンド</h2><button className="close-button" onClick={() => setOpen(false)} aria-label="閉じる">×</button></div>
         <p className="sync-command-prereq">前提: LINEを起動し、対象のオープンチャットの「ノート」を開いておく(自動では開けません)。画面ロックを解除しておく。実行中(数分間)はマウス・キーボードに触らない(触ると中断します)。</p>
         {SYNC_COMMANDS.map((c) => <CopyableCommand key={c.label} label={c.label} note={c.note} command={c.command} />)}
         <p className="sync-command-doc">詳しくは <code>collector/README.md</code>「ちきりんオプチャ（LINE）」を参照。</p>
-      </section>
-    </div>}
+    </Modal>}
   </>;
 }
 

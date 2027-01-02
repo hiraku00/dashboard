@@ -73,3 +73,31 @@ test("the date column shows the broadcast time under the added date", () => {
   expect(within(rowOf("別の日")).getByText("2026.09.30 05:45")).toBeTruthy();
   expect(within(rowOf("時刻なし")).queryByText(/放送/)).toBeNull();
 });
+
+test("the editor asks before throwing away unsaved input, and closes without asking when nothing changed", () => {
+  stubFetch();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<WatchListApp initialItems={{ items: [item()], pagination: { total: 1 } }} initialStats={stats} />);
+  const openEditor = () => { fireEvent.click(screen.getByRole("button", { name: "番組A" })); return screen.getByRole("dialog", { name: "コンテンツを編集" }); };
+  const pressOutside = (dialog: HTMLElement) => { fireEvent.pointerDown(dialog.parentElement!); fireEvent.click(dialog.parentElement!); };
+
+  pressOutside(openEditor());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+
+  const dialog = openEditor();
+  const comment = within(dialog).getByLabelText("感想・コメント") as HTMLTextAreaElement;
+  fireEvent.change(comment, { target: { value: "書きかけ" } });
+  pressOutside(dialog);
+  fireEvent.keyDown(comment, { key: "Escape" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect((screen.getByLabelText("感想・コメント") as HTMLTextAreaElement).value).toBe("書きかけ");
+
+  confirm.mockReturnValue(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "閉じる" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // 捨てた内容は、次に開いたときに残っていない
+  expect((within(openEditor()).getByLabelText("感想・コメント") as HTMLTextAreaElement).value).toBe("");
+  confirm.mockRestore();
+});

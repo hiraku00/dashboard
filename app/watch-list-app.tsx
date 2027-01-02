@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { PortalHeader } from "./portal-nav";
+import { Modal, confirmDiscard } from "./modal";
 import { readErrorMessage, readJson } from "./lib/json";
 import { applyLinkPreview, type LinkPreviewFields } from "./lib/watch-list-link-import.ts";
 import { MAX_LIKE_TERM_BYTES, truncateUtf8Bytes, utf8ByteLength } from "./lib/sql-text.ts";
@@ -70,6 +71,8 @@ export function WatchListApp({
   const [editing, setEditing] = useState<Item | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [draft, setDraft] = useState<Draft>(emptyDraft());
+  /** 編集画面を開いたときの内容。閉じるときに、書きかけがあるかを比べる */
+  const [openedDraft, setOpenedDraft] = useState<Draft>(draft);
   const [saving, setSaving] = useState(false);
   const [youTubeUrl, setYouTubeUrl] = useState("");
   const [youTubeLoading, setYouTubeLoading] = useState(false);
@@ -135,13 +138,6 @@ export function WatchListApp({
   // fetches normally. See app/lib/use-search-reload.ts.
   useSearchReload(refreshItems, query, Boolean(initialItems));
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && (editing || isNew)) closeEditor();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, isNew]);
-  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 3200);
     return () => window.clearTimeout(timer);
@@ -161,9 +157,14 @@ export function WatchListApp({
   const filtered = Boolean(query) || type !== "all" || status !== "all" || creator !== "all";
   function clearFilters() { setQuery(""); setType("all"); setStatus("all"); setCreator("all"); setPage(1); }
 
-  function openNew() { setDraft(emptyDraft()); setYouTubeUrl(""); setYouTubeNotice(""); setEditing(null); setIsNew(true); setNotice(""); }
-  function openEdit(item: Item) { setDraft({ ...item, links: item.links.map((link) => ({ ...link })) }); setYouTubeUrl(""); setYouTubeNotice(""); setEditing(item); setIsNew(false); setNotice(""); }
+  function openDraft(next: Draft) { setDraft(next); setOpenedDraft(next); setYouTubeUrl(""); setYouTubeNotice(""); setNotice(""); }
+  function openNew() { openDraft(emptyDraft()); setEditing(null); setIsNew(true); }
+  function openEdit(item: Item) { openDraft({ ...item, links: item.links.map((link) => ({ ...link })) }); setEditing(item); setIsNew(false); }
   function closeEditor() { setEditing(null); setIsNew(false); }
+  /** ×・キャンセル・Esc・外側を押したとき。書きかけがあれば確かめてから閉じる */
+  function dismissEditor() {
+    if (confirmDiscard(Boolean(youTubeUrl.trim()) || JSON.stringify(draft) !== JSON.stringify(openedDraft))) closeEditor();
+  }
   function patchDraft(patch: Partial<Draft>) { setDraft((current) => ({ ...current, ...patch })); }
 
   async function importFromLink() {
@@ -320,7 +321,7 @@ export function WatchListApp({
       </div>
     </section>
 
-    {activeEditor && <div className="modal-backdrop" role="presentation" onClick={closeEditor}><section className="editor" role="dialog" aria-modal="true" aria-labelledby="editor-title" onClick={(event) => event.stopPropagation()}><div className="editor-heading"><div><p className="app-kicker">{editing ? "EDIT CONTENT" : "NEW CONTENT"}</p><h2 id="editor-title">{editing ? "コンテンツを編集" : "コンテンツを追加"}</h2></div><button className="close-button" onClick={closeEditor} aria-label="閉じる">×</button></div><form className="editor-form" onSubmit={save}>
+    {activeEditor && <Modal labelledBy="editor-title" onClose={dismissEditor}><div className="editor-heading"><div><p className="app-kicker">{editing ? "EDIT CONTENT" : "NEW CONTENT"}</p><h2 id="editor-title">{editing ? "コンテンツを編集" : "コンテンツを追加"}</h2></div><button className="close-button" onClick={dismissEditor} aria-label="閉じる">×</button></div><form className="editor-form" onSubmit={save}>
       <section className="youtube-import" aria-labelledby="youtube-import-title"><div><strong id="youtube-import-title">リンクから入力</strong><p>YouTube・NHK ONE・テレ東BIZ・TVerなどのURLから、放送局（チャンネル名）、番組名、タイトル、リンクを入力します。</p></div><div className="youtube-import-controls"><input type="url" value={youTubeUrl} onChange={(event) => setYouTubeUrl(event.target.value)} placeholder="https://www.youtube.com/watch?v=… / https://www.web.nhk/…" aria-label="取得するリンクのURL" /><button type="button" onClick={importFromLink} disabled={youTubeLoading || !youTubeUrl.trim()}>{youTubeLoading ? "取得中…" : "情報を取得"}</button></div>{youTubeNotice && <p className="youtube-import-notice" role="status">{youTubeNotice}</p>}</section>
       {editing && youtubeLinksWithStatus.length > 0 && <section className="texttube-panel" aria-labelledby="texttube-panel-title">
         <strong id="texttube-panel-title">TextTube</strong>
@@ -346,7 +347,7 @@ export function WatchListApp({
       <div className="form-grid"><label>放送日時<input type="datetime-local" value={draft.airedAt ?? ""} onChange={(event) => patchDraft({ airedAt: event.target.value || null })} /></label></div>
       <label>感想・コメント<textarea value={draft.comment} onChange={(event) => patchDraft({ comment: event.target.value })} rows={4} /></label>
       <div className="links-editor"><div><span>リンク</span><button type="button" onClick={() => patchDraft({ links: [...draft.links, { label: "", url: "", linkType: "reference" }] })}>＋ リンクを追加</button></div>{draft.links.map((link, index) => <div className="link-row" key={`${link.id ?? "new"}-${index}`}><input aria-label="URL" type="url" value={link.url} onChange={(event) => patchDraft({ links: draft.links.map((value, i) => i === index ? { ...value, url: event.target.value } : value) })} placeholder="https://" /><input aria-label="リンク名" value={link.label} onChange={(event) => patchDraft({ links: draft.links.map((value, i) => i === index ? { ...value, label: event.target.value } : value) })} placeholder="表示名" /><button type="button" onClick={() => patchDraft({ links: draft.links.filter((_, i) => i !== index) })} aria-label="リンクを削除">×</button></div>)}</div>
-      <div className="editor-actions"><button type="button" className="cancel-button" onClick={closeEditor}>キャンセル</button><button className="save-button" disabled={saving}>{saving ? "保存中…" : editing ? "変更を保存" : "追加する"}</button></div>
-    </form></section></div>}
+      <div className="editor-actions"><button type="button" className="cancel-button" onClick={dismissEditor}>キャンセル</button><button className="save-button" disabled={saving}>{saving ? "保存中…" : editing ? "変更を保存" : "追加する"}</button></div>
+    </form></Modal>}
   </main>;
 }

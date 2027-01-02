@@ -52,7 +52,7 @@ export default async function WorkoutsPage({ searchParams }: { searchParams?: Pr
     : <HistoryView model={loaded.model} today={today} />;
   return (
     <main className="portal-shell asset-workspace daily-report-workspace">
-      <PortalHeader title="筋トレ" active="/workouts" tabsSticky>
+      <PortalHeader title="筋トレ" active="/workouts">
         <nav className="asset-tabs" aria-label="筋トレ メニュー">
           {TABS.map(([id, label]) => (
             <a key={id} className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} href={id ? `/workouts?tab=${id}` : "/workouts"}>{label}</a>

@@ -58,7 +58,7 @@ export function MealsApp({ model, initialTab }: { model: MealsModel; initialTab:
 
   return (
     <main className="portal-shell asset-workspace daily-report-workspace">
-      <PortalHeader title="食事" active="/meals" tabsSticky>
+      <PortalHeader title="食事" active="/meals">
         <nav className="asset-tabs" aria-label="食事 メニュー">
           {TABS.map(([id, label]) => (
             <button key={id} type="button" className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => selectTab(id)}>{label}</button>
