@@ -33,6 +33,12 @@ RESYNC_CHECK_STATE_FILE = app.DATA / "resync-check-state.json"
 # interpreter start and the Keychain lookup, so the child's own timeout is the
 # one that normally fires and reports why.
 RESYNC_CHECK_SUBPROCESS_TIMEOUT_S = 10
+# Above what one slow batch takes the child to give up on by itself
+# (sync_to_portal.BATCH_TIMEOUT_S x 4 attempts, about 8 minutes), for the same
+# reason as above. This was 60s, half of a single attempt: on mornings when the
+# portal answered slowly the child was killed before it could either finish or
+# say what was wrong, slot after slot (21 times in 2026-11, 43 in 2026-12).
+PORTAL_SYNC_SUBPROCESS_TIMEOUT_S = 15 * 60
 LOG = logging.getLogger("manage_asset.daily_update")
 
 
@@ -428,7 +434,7 @@ def main() -> int:
                     check=False,
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=PORTAL_SYNC_SUBPROCESS_TIMEOUT_S,
                 )
                 if result.returncode:
                     portal_sync_failed = True
@@ -443,7 +449,11 @@ def main() -> int:
                         last_run_slot=slot_key,
                         portal_sync_pending=False,
                     )
+            except subprocess.TimeoutExpired:
+                portal_sync_failed = True
+                LOG.warning("Portal sync did not finish within %d seconds and was stopped", PORTAL_SYNC_SUBPROCESS_TIMEOUT_S)
             except (OSError, subprocess.SubprocessError) as exc:
+                portal_sync_failed = True
                 LOG.warning("Portal sync could not start: %s", exc)
         if resync_request_id:
             # 一度取り組んだら依頼を消す。全件成功したかどうかは問わない --
