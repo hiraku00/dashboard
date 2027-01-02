@@ -1,5 +1,6 @@
 beautifulsoup4>=4.12,<5
 certifi>=2026.11.20
+# 取引所のAPIキーをKeychainへ登録するコマンド(README.md)で使う
 keyring>=24,<26
 playwright>=1.44,<2
 # beautifulsoup4 が使う。2.6 以前には既知の脆弱性がある(古い版が入ったままだと pip は上げない)

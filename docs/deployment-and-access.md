@@ -145,7 +145,7 @@ secret を入れ忘れると、このトークンは collector 用のトーク�
 
 本番D1には `migrations/0009_openchat.sql` を `wrangler d1 execute DB --remote --file=...` で直接適用済みです（2026-09-24）。`migrations apply` は使いません: 本番はこれまで `ensureSchema()` で表を作ってきたため、0004〜0008も未適用と記録されており、全部を流し直してしまいます。0009は `CREATE ... IF NOT EXISTS` だけなので、デプロイ後に `ensureSchema()`（schema version 5）が同じ内容を流しても安全です。
 
-`migrations/0010_openchat_note_meta.sql`（人が編集する放送局・放送タイトル・リンクの表 `openchat_note_meta`、schema version 6）は**まだ本番へ適用していません**。デプロイ前に、0009と同じ方法（`wrangler d1 execute DB --remote --file=migrations/0010_openchat_note_meta.sql`）で適用します。`CREATE TABLE IF NOT EXISTS` だけなので、`ensureSchema()` が先に表を作っていても安全です。
+`migrations/0010_openchat_note_meta.sql`（人が編集する放送局・放送タイトル・リンクの表 `openchat_note_meta`、schema version 6）も、本番に作成済みです（2027-01-02 に表があることを確認。本番の schema version は41）。
 
 `migrations/0013_openchat_note_thumbnails.sql`（一覧のサムネイルの表 `openchat_note_thumbnails`、schema version 9）は、既存分の一括取得（`scripts/backfill-openchat-thumbnails.mjs --apply`）が同じ定義の表を先に作ったため、本番には作成済みです（2026-09-29）。`CREATE TABLE IF NOT EXISTS` だけなので、`ensureSchema()` や migration を流しても安全です。
 

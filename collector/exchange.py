@@ -401,7 +401,3 @@ CONNECTORS: dict[str, ExchangeConnector] = {
     "bitbank": BitbankConnector(),
     "gmo_coin": GmoCoinConnector(),
 }
-
-
-def supported_providers() -> list[dict[str, str]]:
-    return [{"provider": key, "label": value.label} for key, value in CONNECTORS.items()]

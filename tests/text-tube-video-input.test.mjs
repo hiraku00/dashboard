@@ -52,3 +52,11 @@ test("rejects a summary over the cap instead of silently cutting it", () => {
   expect(result.value).toBeUndefined();
   expect(result.error).toContain("要約が長すぎます");
 });
+
+test("元動画のURLは http(s) だけを受け付け、空はそのまま通す", () => {
+  for (const originalUrl of ["javascript:alert(1)", "data:text/html,x", "www.youtube.com/watch?v=x", "//example.com"]) {
+    expect(videoInput({ title: "t", originalUrl }).error, originalUrl).toMatch(/http:\/\/ または https:\/\//);
+  }
+  expect(videoInput({ title: "t", originalUrl: " https://youtu.be/abc?t=1 " }).value?.originalUrl).toBe("https://youtu.be/abc?t=1");
+  expect(videoInput({ title: "t", originalUrl: "" }).value?.originalUrl).toBe("");
+});
