@@ -13,7 +13,7 @@ import { money } from "@/app/lib/manage-asset-format";
 // pulled from the required `npm test` and left as a manual-only
 // `npm run test:ssr`.
 //
-// @cloudflare/vitest-pool-workers (introduced in Stage 1,
+// @cloudflare/vitest-plugin (introduced in Stage 1,
 // tests/workers/items-route.test.ts) runs the built worker
 // (dist/server/index.js, same as `wrangler dev` would) inside an in-process
 // workerd instance via SELF.fetch() -- no spawned process, no stdio pipe, so

@@ -78,6 +78,12 @@ auto-daily-report の送信スクリプトから呼ぶ。どれもCloudflare Acc
 | `POST /api/daily-report-summaries` | 週次・月次サマリの取り込み。`{ summaries: [{ kind: "week" \| "month", periodStart, periodEnd, markdown }] }`（1リクエスト20件・1件64KBまで。超えたら全体を400）。週は `periodStart` が月曜で `periodEnd` がその6日後、月は `periodStart` が1日で `periodEnd` がその月の末日。sha256をサーバーで計算し、登録済みと同じなら `skipped`（何も書かない）、変わっていれば上書きする（改訂は残さない）。解析はしない。応答は `{ created, updated, skipped, errors, results: [{ kind, periodStart, status, error? }] }`。1件の誤り（kind・期間・空の本文・大きすぎる本文）はその件の `error` にし、全体は200 |
 | `DELETE /api/daily-report-summaries/:kind/:periodStart` | そのサマリを消す。`{ deleted: { kind, periodStart } }`。無ければ404、kindか期間の始まりの形が違えば400 |
 
+## デプロイの確認
+
+| パス | 用途 |
+| --- | --- |
+| `GET /api/deploy-check` | デプロイ直後の確認（GitHub Actions の専用トークンはここだけ呼べる）。`{ ok, sha, checks: { db, wallet2, files } }` を返す。`sha` は動いている版のコミット番号（手で配信した版は `null`）。D1・R2 のどれかに届かなければ503 |
+
 ## ヘルスケア
 
 | パス | 用途 |

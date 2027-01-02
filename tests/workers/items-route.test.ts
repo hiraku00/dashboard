@@ -4,7 +4,7 @@ import { ensureSchema } from "@/db";
 import { GET as itemsGet, POST as itemsPost } from "@/app/api/items/route";
 import { PATCH as itemPatch } from "@/app/api/items/[id]/route";
 
-// This is the first test in the new @cloudflare/vitest-pool-workers tier
+// This is the first test in the new @cloudflare/vitest-plugin tier
 // (Issue #80, Stage 1) -- it runs inside a real workerd instance with a real
 // (ephemeral) D1, importing the actual route handlers rather than mocking
 // them. It exists to give automated coverage to two things that, until now,

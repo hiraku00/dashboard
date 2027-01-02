@@ -19,7 +19,7 @@ import { POST as tasksPost } from "@/app/api/todos/tasks/route";
 // to D1 an unbounded number of times. It now runs only from (a) the daily
 // cron (worker/index.ts's `scheduled`, exercised here by calling
 // materializeRoutines() directly the same way that handler does -- not
-// through a simulated cron trigger, which @cloudflare/vitest-pool-workers
+// through a simulated cron trigger, which @cloudflare/vitest-plugin
 // does not expose) and (b) self-healing insurance in the write endpoints
 // that can newly qualify a routine for today (see app/api/todos/routines*
 // and app/api/todos/tasks*'s own comments).

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { mockOutboundResponse } from "./tests/workers/fixtures/outbound-mocks";
 
 // Three projects run under this one `vitest run` invocation (Issue #80,
@@ -9,7 +9,7 @@ import { mockOutboundResponse } from "./tests/workers/fixtures/outbound-mocks";
 // - "workers" (tests/workers/**/*.test.ts): imports real app code (route
 //   handlers, ensureSchema()) that reaches `cloudflare:workers` bindings.
 //   Runs inside an actual workerd instance via
-//   @cloudflare/vitest-pool-workers, with a real (ephemeral, per-run) D1 and
+//   @cloudflare/vitest-plugin, with a real (ephemeral, per-run) D1 and
 //   R2 -- not mocks. Introduced in Stage 1 to replace the
 //   wrangler-dev-as-a-child-process approach that hung GitHub Actions'
 //   Ubuntu runners (see this project's git history for
@@ -50,7 +50,7 @@ export default defineConfig({
                 YOUTUBE_DATA_API_KEY: "test-only-fake-key",
                 SUPADATA_API_KEY: "test-only-fake-key",
               },
-              // Not documented by @cloudflare/vitest-pool-workers itself, but
+              // Not documented by @cloudflare/vitest-plugin itself, but
               // it is Miniflare's own WorkerOptions field and is honored --
               // see tests/workers/fixtures/outbound-mocks.ts for what it
               // returns and why per-test dynamic responses are not available
@@ -75,9 +75,8 @@ export default defineConfig({
           environment: "node",
           // tests/*.test.mjs を全部拾う。以前は1本ずつ手で並べていたので、新しいテストを足して
           // この一覧に入れ忘れると、黙って実行されず、消したテストの名前は残り続けた。
-          // production-smoke.test.mjs は本番を叩く確認で、`npm run smoke:production` から単独で動かす。
+          // browser-smoke.mjs と production-smoke.mjs は単独で動かす確認なので、名前に .test を付けていない。
           include: ["tests/*.test.mjs"],
-          exclude: ["tests/production-smoke.test.mjs"],
         },
       },
       {

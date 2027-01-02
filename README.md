@@ -92,7 +92,7 @@ npm test
 npm run build
 ```
 
-本番到達性を確認する場合は`npm run smoke:production`を実行します。Access認証前のリダイレクトも正常応答として扱います。
+全画面をブラウザで開いて確かめる場合は`npm run smoke:browser`（先に`npm run build`が必要）、本番がAccessに守られていることを確かめる場合は`npm run smoke:production`を実行します。詳しくは[デプロイとAccess設定](docs/deployment-and-access.md)を参照してください。
 
 ローカルのWorkerは、設定に応じてD1/R2のローカルまたはリモート接続を使います。APIキーやService Tokenをソースコード、`.env`、Wrangler設定へ書き込まないでください。
 
@@ -118,7 +118,7 @@ npx wrangler secret put CF_ACCOUNT_ID
 
 ## デプロイ
 
-Pull RequestではGitHub Actionsがlint、TypeScriptコンパイラチェック、build・回帰テストを実行します。mainへのmerge後は同じ検証に加えて、本番Workerのデプロイと主要ルートのスモークテストを実行します。デプロイ状態はGitHubのActions画面とproduction Environmentで確認します。
+Pull RequestではGitHub Actionsがlint、TypeScriptコンパイラチェック、build・回帰テスト、ブラウザでの全画面の確認を実行します。mainへのmerge後は同じ検証に加えて、本番Workerのデプロイと、デプロイ後の確認を実行します。デプロイ状態はGitHubのActions画面とproduction Environmentで確認します。
 
 必要なSecretsはGitHubのproduction Environmentに登録します。
 

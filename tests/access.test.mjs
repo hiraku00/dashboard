@@ -5,7 +5,7 @@ import {
   guardRequest,
   isAccessConfigured,
   readAssertion,
-  readAppClientIds, readHealthClientIds, readWorkoutClientIds,
+  readAppClientIds, readDeployCheckClientIds, readHealthClientIds, readWorkoutClientIds,
   readConfig,
   requireServiceToken,
   verifyAccessJwt,
@@ -234,6 +234,18 @@ test("the workout app's token reaches only the workout sync", async () => {
   }
   expect((await guardRequest(await serviceRequest("/api/workouts/sync", APP_ID), workoutEnv))?.status).toBe(403);
   expect((await requireServiceToken(await serviceRequest("/api/meals/pending", WORKOUT_ID), workoutEnv))?.status).toBe(403);
+});
+
+const DEPLOY_CHECK_ID = "deploy-check-client-id.access";
+const deployCheckEnv = { ...appEnv, ACCESS_DEPLOY_CHECK_CLIENT_IDS: DEPLOY_CHECK_ID };
+
+test("the deploy check's token reaches only the deploy check", async () => {
+  expect(readDeployCheckClientIds({ ACCESS_DEPLOY_CHECK_CLIENT_IDS: " d1 ,d2" })).toEqual(["d1", "d2"]);
+  expect(await guardRequest(await serviceRequest("/api/deploy-check", DEPLOY_CHECK_ID), deployCheckEnv)).toBe(null);
+  for (const path of ["/", "/manage-asset", "/api/deploy-checkx", "/api/deploy-check/x", "/api/items", "/api/manage-asset/state", "/api/meals", "/api/deploy-check/%2e%2e"]) {
+    expect((await guardRequest(await serviceRequest(path, DEPLOY_CHECK_ID), deployCheckEnv))?.status, path).toBe(403);
+  }
+  expect((await requireServiceToken(await serviceRequest("/api/meals/pending", DEPLOY_CHECK_ID), deployCheckEnv))?.status).toBe(403);
 });
 
 test("requireServiceToken refuses the app token but not another service token", async () => {

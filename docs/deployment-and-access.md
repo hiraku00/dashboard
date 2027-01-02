@@ -27,8 +27,9 @@ migration適用後は、主要APIと既存画面を確認します。既存デ�
 3. `npm run lint`で静的解析を実行
 4. `npm run typecheck`でTypeScriptコンパイラチェックを実行
 5. `npm test`でbuildと回帰テストを実行
-6. 検証成功時だけ `wrangler deploy --config wrangler.jsonc` を実行
-7. 主要8ルートが Access に守られていること（未認証で Access のログインへ転送されること）を、HTTPスモークテストで確認
+6. `npm run smoke:browser`で、ビルドした本番用のバンドルを使い捨てのD1・R2で動かし、ブラウザで全画面を開いて確認（JS・CSSが届く、画面が動く、スマホで横にはみ出さない、Watch ListとTo Doに追加して保存できる）
+7. 検証成功時だけ `wrangler deploy --config wrangler.jsonc` を実行
+8. `npm run smoke:production`で本番を確認。画面とAPIが Access に守られていること（未認証で Access のログインへ転送されること）と、確認用のトークンがあれば、新しい版が動いてD1・R2に届くこと・CSSとJSが配信されていること
 
 PR時の検証は `.github/workflows/ci.yml`、本番デプロイは `.github/workflows/deploy-production.yml` で管理します。デプロイの同時実行は1件に制限し、先行デプロイが完了してから次のデプロイを開始します。
 
@@ -38,8 +39,11 @@ GitHubのproduction Environmentには、次のSecretsを登録します。値は
 
 - `CLOUDFLARE_API_TOKEN`: 本番Workerのデプロイに必要な権限だけを付与したCloudflare API Token
 - `CLOUDFLARE_ACCOUNT_ID`: `wrangler.jsonc` のWorkerが属するCloudflareアカウントID
+- `SMOKE_ACCESS_CLIENT_ID`・`SMOKE_ACCESS_CLIENT_SECRET`（任意）: デプロイ直後の確認のトークン（下の「デプロイ直後の確認のトークン」）。無ければ、デプロイ後の確認は入口だけになり、実行結果に注意が出ます
 
 API TokenはWorkersのデプロイ権限に絞り、不要なD1/R2管理権限やAccount全体の編集権限を付与しません。
+
+ブラウザの確認を手元で動かすには、先に`npm run build`と、ブラウザの取得（`npx playwright-core install chromium-headless-shell`）が要ります。別のChromiumを使うときは、環境変数`SMOKE_CHROME_PATH`で実行ファイルを指します。普段のChromeは自動で更新され、部品と合わない版だと途中で落ちることがあります（Chrome 158で確認）。
 
 既存の手動コマンドは障害対応・Actionsの再現確認用に残します。
 
@@ -120,6 +124,21 @@ npx wrangler secret put ACCESS_HEALTH_CLIENT_IDS
 
 secret が無いと、このトークンは collector 用のトークンと同じ範囲を呼べます。
 
+#### デプロイ直後の確認のトークン
+
+GitHub Actions がデプロイのあとに `GET /api/deploy-check` を呼ぶための、専用の Service Token です。このAPIが返すのは、動いている版のコミット番号と、D1・R2に届くかどうかだけで、画面や保存データの中身は返しません。
+
+1. Zero Trust の Service Tokens で `deploy-check` を作り（期限は1年）、Access アプリに Service Auth のポリシーを足してこのトークンを入れる
+2. **先に** Worker の secret に Client ID を入れる。入れると、このトークンは `/api/deploy-check` だけを呼べて、ほかのパスは403になります
+
+   ```bash
+   npx wrangler secret put ACCESS_DEPLOY_CHECK_CLIENT_IDS
+   ```
+
+3. GitHub の production Environment に `SMOKE_ACCESS_CLIENT_ID` と `SMOKE_ACCESS_CLIENT_SECRET` を入れる
+
+secret を入れ忘れると、このトークンは collector 用のトークンと同じ範囲を呼べてしまいます。確認のたびに `/api/items` が403になることも見ているので、入れ忘れていればデプロイの実行が失敗して分かります。期限が切れたときも、デプロイ後の確認が失敗します（デプロイ自体は済んでいます）。
+
 #### ちきりんオプチャの同期API
 
 `collector/line_openchat` は同じService Token（Keychain `manage-asset:portal-sync`）で `POST /api/openchat/sync` と `GET /api/openchat/ledger` を呼びます。Access Applicationの保護対象は `dashboard.hiraku00.workers.dev` のホスト全体（パス指定なし）で、Service Authポリシー「manage-asset portal sync」がアプリ全体に付いているため、`/api/openchat/*` にも追加の設定は不要です（2026-09-24にダッシュボードで確認）。今後、保護対象をパス単位に絞る場合は、`/api/openchat/*` を `/api/manage-asset/sync` と同じService Authの対象に含めてください。
@@ -136,4 +155,4 @@ secret が無いと、このトークンは collector 用のトークンと同�
 
 ## ロールバック
 
-Workerの表示/API不具合は直前のWorker versionへ戻します。D1 migrationは自動逆戻しせず、必要なら逆migrationまたはバックアップからの復旧を計画します。R2オブジェクトは削除前に参照元とバックアップを確認します。
+Workerの表示/API不具合は直前のWorker versionへ戻します（`npx wrangler deployments list`で版を確かめ、`npx wrangler rollback <version-id>`）。デプロイ後の確認が失敗しても、自動では戻しません。D1 migrationは自動逆戻しせず、必要なら逆migrationまたはバックアップからの復旧を計画します。R2オブジェクトは削除前に参照元とバックアップを確認します。
